@@ -23,3 +23,5 @@ services:
         value: "Tumakuru City Corporation (TMP)"
       - key: JWT_SECRET_KEY
         generateValue: true
+      - key: IOT_API_TOKEN
+        generateValue: true

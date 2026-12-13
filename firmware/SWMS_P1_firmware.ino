@@ -34,6 +34,8 @@ const char* WIFI_PASSWORD    = "YOUR_WIFI_PASSWORD";
 // - Local Server: "http://192.168.1.100:8000"
 const char* FIREBASE_HOST    = "https://YOUR_PROJECT_ID-default-rtdb.firebaseio.com";
 const char* FIREBASE_AUTH    = "";   // Leave blank for test mode / local server
+// Set only for the local SWMS gateway; keep device tokens out of source control.
+const char* DEVICE_API_TOKEN = "";
 
 // Tumakuru City Corporation (TMP) Hub Deployment IDs:
 // SITE_TUM_001: Central Bus Stand Hub (Zone 1)
@@ -186,6 +188,10 @@ bool connectWiFi() {
 // Formats reading as JSON and executes HTTP PUT request to Firebase RTDB endpoint.
 // ---------------------------------------------------------------------------
 void sendToCloud(BinReading r) {
+  if (r.fillPercent < 0 || r.distanceCm < 0.0f) {
+    Serial.printf("[CLOUD] Skipped %s upload because the sensor reading is invalid.\n", r.binType);
+    return;
+  }
   if (WiFi.status() != WL_CONNECTED) {
     Serial.println("[CLOUD] Skipped upload — WiFi not connected.");
     return;
@@ -200,6 +206,9 @@ void sendToCloud(BinReading r) {
 
   http.begin(path);
   http.addHeader("Content-Type", "application/json");
+  if (strlen(DEVICE_API_TOKEN) > 0) {
+    http.addHeader("Authorization", String("Bearer ") + DEVICE_API_TOKEN);
+  }
 
   // Build JSON payload matching SWMS specification schema
   String payload = "{";

@@ -34,7 +34,7 @@ echo   Starting Tumakuru Command Center & API Gateway on http://127.0.0.1:8000
 echo ==============================================================================
 echo   - Web Dashboard:   http://127.0.0.1:8000
 echo   - OpenAPI Docs:    http://127.0.0.1:8000/docs
-echo   - Default Login:   commissioner.tumkur / tumkur@swms2026
+echo   - Configure secrets and staff accounts in your private .env file.
 echo ==============================================================================
 echo.
 

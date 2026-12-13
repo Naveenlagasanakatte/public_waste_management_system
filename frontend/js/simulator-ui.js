@@ -12,32 +12,64 @@ document.addEventListener("DOMContentLoaded", () => {
   const btnEmptyDry = document.getElementById("hwBtnEmptyDry");
   const btnEmptyHub = document.getElementById("btnEmptyInspectedHub");
 
+  function showFeedback(message, state) {
+    const feedback = document.getElementById("simulatorFeedback");
+    if (!feedback) return;
+    feedback.textContent = message;
+    feedback.dataset.state = state;
+  }
+
+  function refreshReadings(siteId, binType, reading) {
+    cityState.readings[siteId] = cityState.readings[siteId] || {};
+    cityState.readings[siteId][binType] = reading;
+    updateHeaderStats({ fleet: cityState.fleet });
+    if (cityState.map) renderMapMarkers();
+    renderMapSidebar();
+    renderHardwareTab();
+  }
+
+  async function sendSimulationRequest(url, body) {
+    const response = await fetch(url, {
+      method: "POST",
+      headers: authHeaders(body ? { "Content-Type": "application/json" } : {}),
+      ...(body ? { body: JSON.stringify(body) } : {})
+    });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) {
+      throw new Error(data?.detail || `Request failed (${response.status}).`);
+    }
+    return data;
+  }
+
   async function pushHubReading(binType, fillVal) {
-    const siteId = cityState.currentInspectedSite || "SITE_001";
+    const siteId = cityState.currentInspectedSite || "SITE_TUM_001";
     try {
-      await fetch("/api/simulator/update", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          site_id: siteId,
-          bin_type: binType,
-          fill_percent: parseInt(fillVal),
-          noise_cm: 0.0
-        })
+      const reading = await sendSimulationRequest("/api/simulator/update", {
+        site_id: siteId,
+        bin_type: binType,
+        fill_percent: Number.parseInt(fillVal, 10),
+        noise_cm: 0.0
       });
+      refreshReadings(siteId, binType, reading);
+      showFeedback("Prototype reading updated.", "success");
+      return true;
     } catch (e) {
-      console.error("Hub injector failed:", e);
+      showFeedback(`Could not update the prototype reading: ${e.message}`, "error");
+      return false;
     }
   }
 
   async function emptyHubBin(binType) {
-    const siteId = cityState.currentInspectedSite || "SITE_001";
+    const siteId = cityState.currentInspectedSite || "SITE_TUM_001";
     try {
-      await fetch(`/api/simulator/empty-bin?site_id=${siteId}&bin_type=${binType}`, {
-        method: "POST"
-      });
+      const query = new URLSearchParams({ site_id: siteId, bin_type: binType });
+      const reading = await sendSimulationRequest(`/api/simulator/empty-bin?${query}`);
+      refreshReadings(siteId, binType, reading);
+      showFeedback(`Prototype ${binType} bin reading reset.`, "success");
+      return true;
     } catch (e) {
-      console.error("Empty failed:", e);
+      showFeedback(`Could not reset the prototype reading: ${e.message}`, "error");
+      return false;
     }
   }
 
@@ -63,16 +95,16 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (btnAddOrg) {
     btnAddOrg.addEventListener("click", () => {
-      const siteId = cityState.currentInspectedSite || "SITE_001";
-      const current = cityState.readings[siteId]?.organic?.fill_percent || 0;
+      const siteId = cityState.currentInspectedSite || "SITE_TUM_001";
+      const current = getFillValue(cityState.readings[siteId]?.organic) ?? 0;
       pushHubReading("organic", Math.min(100, current + 15));
     });
   }
 
   if (btnAddDry) {
     btnAddDry.addEventListener("click", () => {
-      const siteId = cityState.currentInspectedSite || "SITE_001";
-      const current = cityState.readings[siteId]?.dry?.fill_percent || 0;
+      const siteId = cityState.currentInspectedSite || "SITE_TUM_001";
+      const current = getFillValue(cityState.readings[siteId]?.dry) ?? 0;
       pushHubReading("dry", Math.min(100, current + 15));
     });
   }
@@ -91,9 +123,10 @@ document.addEventListener("DOMContentLoaded", () => {
 
   if (btnEmptyHub) {
     btnEmptyHub.addEventListener("click", async () => {
-      await emptyHubBin("organic");
-      await emptyHubBin("dry");
-      alert(`🗑️ Hub Bins Emptied: Both Organic and Dry waste bins at ${cityState.currentInspectedSite} have been cleared.`);
+      const organicReset = await emptyHubBin("organic");
+      const dryReset = await emptyHubBin("dry");
+      if (organicReset && dryReset) showFeedback("Both prototype bin readings were reset.", "success");
+      else showFeedback("One or more prototype bin readings could not be reset.", "error");
     });
   }
 });

@@ -26,6 +26,12 @@ RUN pip install --no-cache-dir -r requirements.txt
 # Copy application codebase
 COPY . /app
 
+# Run as a non-root user and keep local account data writable.
+RUN useradd --create-home --uid 10001 appuser \
+    && mkdir -p /app/.data \
+    && chown -R appuser:appuser /app
+USER appuser
+
 # Expose HTTP port
 EXPOSE 8000
 

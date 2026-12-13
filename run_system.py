@@ -26,10 +26,7 @@ def main():
     print(f"  * City Overview API  : http://{args.host if args.host != '0.0.0.0' else '127.0.0.1'}:{args.port}/api/city/overview")
     print(f"  * QA Test Suite API  : http://{args.host if args.host != '0.0.0.0' else '127.0.0.1'}:{args.port}/api/qa/run-tests")
     print("=" * 75)
-    print("  Default Municipal Staff Credentials:")
-    print("  - Commissioner     : commissioner.tumkur / tumkur@swms2026")
-    print("  - Zonal Officer    : officer.central     / central@tumkur2026")
-    print("  - Field Inspector  : inspector.tumkur    / staff@tumkur2026")
+    print("  Staff accounts must be provisioned securely; no demo credentials are configured.")
     print("=" * 75)
     print("  Press Ctrl+C to stop server.\n")
 

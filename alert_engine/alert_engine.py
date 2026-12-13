@@ -11,6 +11,7 @@ Purpose   : Polls Firebase Realtime Database (or Local SWMS Server) for
 
 import argparse
 import csv
+import logging
 import os
 import smtplib
 import sys
@@ -20,6 +21,11 @@ from email.mime.text import MIMEText
 from typing import Any, Callable, Dict, List, Optional
 
 import requests
+from dotenv import load_dotenv
+
+PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
+logger = logging.getLogger("swms.alerts")
 
 # ---------------------------------------------------------------------------
 # DEFAULT CONFIGURATION
@@ -27,31 +33,36 @@ import requests
 DEFAULT_FIREBASE_HOST = os.getenv("FIREBASE_HOST", "http://127.0.0.1:8000")
 DEFAULT_FIREBASE_AUTH = os.getenv("FIREBASE_AUTH", "")
 
-DEFAULT_SITE_ID = os.getenv("SITE_ID", "SITE_001")
+DEFAULT_SITE_ID = os.getenv("SITE_ID", "SITE_TUM_001")
 DEFAULT_BIN_TYPES = ["organic", "dry"]
 DEFAULT_FILL_THRESHOLD = int(os.getenv("FILL_THRESHOLD", "80"))
 DEFAULT_POLL_INTERVAL_SEC = float(os.getenv("POLL_INTERVAL_SEC", "5"))
 
 # Twilio Configuration
 TWILIO_ENABLED = os.getenv("TWILIO_ENABLED", "false").lower() in ("true", "1", "yes")
-TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "YOUR_TWILIO_SID")
-TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "YOUR_TWILIO_AUTH_TOKEN")
-TWILIO_FROM_NUMBER = os.getenv("TWILIO_FROM_NUMBER", "+15005550006")
-TWILIO_TO_NUMBER = os.getenv("TWILIO_TO_NUMBER", "+919876543210")
+TWILIO_ACCOUNT_SID = os.getenv("TWILIO_ACCOUNT_SID", "")
+TWILIO_AUTH_TOKEN = os.getenv("TWILIO_AUTH_TOKEN", "")
+TWILIO_FROM_NUMBER = os.getenv("TWILIO_FROM_NUMBER", "")
+TWILIO_TO_NUMBER = os.getenv("TWILIO_TO_NUMBER", "")
 
 # SMTP Configuration (Gmail or custom mailer)
 SMTP_ENABLED = os.getenv("SMTP_ENABLED", "false").lower() in ("true", "1", "yes")
 SMTP_SERVER = os.getenv("SMTP_SERVER", "smtp.gmail.com")
 SMTP_PORT = int(os.getenv("SMTP_PORT", "587"))
-SMTP_USERNAME = os.getenv("SMTP_USERNAME", "municipal.corp.swms@gmail.com")
+SMTP_USERNAME = os.getenv("SMTP_USERNAME", "")
 SMTP_PASSWORD = os.getenv("SMTP_PASSWORD", "")
-ALERT_EMAIL_TO = os.getenv("ALERT_EMAIL_TO", "sanitation.dispatch@municipal.gov")
+ALERT_EMAIL_TO = os.getenv("ALERT_EMAIL_TO", "")
 
 # Webhook / Local Broadcast Endpoint
-WEBHOOK_URL = os.getenv("WEBHOOK_URL", "http://127.0.0.1:8000/api/alerts/webhook")
+WEBHOOK_URL = os.getenv("WEBHOOK_URL", "")
 
 # CSV Audit Log Location
-DEFAULT_LOG_FILE = os.path.join(os.path.dirname(__file__), "alert_log.csv")
+DEFAULT_LOG_FILE = os.getenv(
+    "CSV_AUDIT_LOG_PATH",
+    os.path.join(os.path.dirname(__file__), "alert_log.csv"),
+)
+if not os.path.isabs(DEFAULT_LOG_FILE):
+    DEFAULT_LOG_FILE = os.path.join(PROJECT_ROOT, DEFAULT_LOG_FILE)
 
 
 # ---------------------------------------------------------------------------
@@ -121,12 +132,17 @@ class AlertDispatcher:
         self.on_dispatch_callback = on_dispatch_callback
         self.twilio_client = None
 
-        if self.twilio_enabled and TWILIO_ACCOUNT_SID != "YOUR_TWILIO_SID":
+        if self.twilio_enabled:
+            if not all((TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN, TWILIO_FROM_NUMBER, TWILIO_TO_NUMBER)):
+                raise RuntimeError("Twilio is enabled but its required environment settings are incomplete.")
             try:
                 from twilio.rest import Client
                 self.twilio_client = Client(TWILIO_ACCOUNT_SID, TWILIO_AUTH_TOKEN)
-            except Exception as e:
-                print(f"[DISPATCHER] Failed to initialize Twilio client: {e}")
+            except ImportError as exc:
+                raise RuntimeError("Twilio is enabled; install the optional Twilio package.") from exc
+
+        if self.smtp_enabled and not all((SMTP_USERNAME, SMTP_PASSWORD, ALERT_EMAIL_TO)):
+            raise RuntimeError("SMTP is enabled but its required environment settings are incomplete.")
 
     def send_sms(self, message: str) -> bool:
         if not self.twilio_enabled or self.twilio_client is None:
@@ -135,10 +151,10 @@ class AlertDispatcher:
             self.twilio_client.messages.create(
                 body=message, from_=TWILIO_FROM_NUMBER, to=TWILIO_TO_NUMBER
             )
-            print(f"[ALERT][SMS] Dispatched to {TWILIO_TO_NUMBER}")
+            logger.info("Alert SMS dispatched.")
             return True
-        except Exception as e:
-            print(f"[ALERT][SMS] Delivery failed: {e}")
+        except Exception:
+            logger.error("Alert SMS delivery failed.")
             return False
 
     def send_email(self, subject: str, message: str) -> bool:
@@ -154,10 +170,10 @@ class AlertDispatcher:
                 server.starttls()
                 server.login(SMTP_USERNAME, SMTP_PASSWORD)
                 server.send_message(msg)
-            print(f"[ALERT][EMAIL] Dispatched to {ALERT_EMAIL_TO}")
+            logger.info("Alert email dispatched.")
             return True
-        except Exception as e:
-            print(f"[ALERT][EMAIL] Delivery failed: {e}")
+        except Exception:
+            logger.error("Alert email delivery failed.")
             return False
 
     def send_webhook(self, payload: Dict[str, Any]) -> bool:
@@ -167,7 +183,7 @@ class AlertDispatcher:
             resp = requests.post(WEBHOOK_URL, json=payload, timeout=5)
             return resp.status_code in (200, 201)
         except Exception:
-            # Backend might be silent or running locally
+            logger.warning("Alert webhook delivery failed.")
             return False
 
     def dispatch(self, site_id: str, bin_type: str, fill_percent: int) -> Dict[str, Any]:
@@ -178,7 +194,12 @@ class AlertDispatcher:
             f"has reached {fill_percent}% capacity. Immediate truck dispatch required."
         )
 
-        print(f"\n[ALERT TRIGGERED] Site: {site_id} | Bin: {bin_type.upper()} | Level: {fill_percent}%")
+        logger.warning(
+            "Threshold alert triggered for site %s, bin %s at %s%%.",
+            site_id,
+            bin_type,
+            fill_percent,
+        )
 
         sms_ok = self.send_sms(message)
         email_ok = self.send_email(subject, message)
@@ -191,8 +212,8 @@ class AlertDispatcher:
             "subject": subject,
             "message": message,
             "channels": {
-                "sms": sms_ok or (not self.twilio_enabled),
-                "email": email_ok or (not self.smtp_enabled),
+                "sms": sms_ok,
+                "email": email_ok,
                 "console": True
             }
         }
@@ -250,9 +271,8 @@ def fetch_reading(
         resp = requests.get(url, timeout=6)
         if resp.status_code == 200:
             return resp.json()
-    except Exception as e:
-        # Debug print omitted to reduce noise during connection retries
-        pass
+    except requests.RequestException:
+        logger.warning("Could not retrieve a telemetry reading.")
     return None
 
 
@@ -291,7 +311,14 @@ class AlertEngine:
             if not reading or "fill_percent" not in reading:
                 continue
 
-            fill = int(reading["fill_percent"])
+            try:
+                fill = int(reading["fill_percent"])
+            except (TypeError, ValueError):
+                logger.warning("Ignoring a telemetry reading with an invalid fill level.")
+                continue
+            if not 0 <= fill <= 100:
+                logger.warning("Ignoring a telemetry reading outside the valid fill range.")
+                continue
             key = f"{self.site_id}_{bin_type}"
 
             if self.state_machine.should_alert(key, fill, self.threshold):
@@ -307,7 +334,7 @@ class AlertEngine:
         self.is_running = True
         print("=" * 65)
         print("  SWMS-2026-P1 Alert Engine Microservice Running")
-        print(f"  Target Host  : {self.host}")
+        print("  Target Host  : configured (address not logged)")
         print(f"  Monitored Site: {self.site_id}")
         print(f"  Bins         : {', '.join(self.bin_types)}")
         print(f"  Threshold    : >= {self.threshold}%")

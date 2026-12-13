@@ -10,23 +10,33 @@ Coordinates: 13.3392° N, 77.1018° E
 import asyncio
 import csv
 import hashlib
+import hmac
 import json
+import logging
 import os
 import random
+import re
 import secrets
 import sys
+import tempfile
 import time
-from datetime import datetime, timedelta
+from contextlib import asynccontextmanager
+from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, Header, HTTPException, Request, WebSocket, WebSocketDisconnect
+import jwt
+from argon2 import PasswordHasher
+from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+from dotenv import load_dotenv
 
 # Add project root to sys.path
 PROJECT_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
@@ -38,94 +48,68 @@ from alert_engine.alert_engine import (
 )
 from simulator.iot_bin_simulator import HCSR04SensorSimulator
 
+logger = logging.getLogger("swms.security")
+PASSWORD_HASHER = PasswordHasher()
+JWT_ISSUER = "public-waste-management-system"
+JWT_AUDIENCE = "swms-client"
+PRIVILEGED_ROLES = {
+    "ADMIN",
+    "COMMISSIONER",
+    "ZONAL_OFFICER",
+    "SANITATION_INSPECTOR",
+}
+ALLOWED_ORIGINS = [
+    origin.strip()
+    for origin in os.getenv("CORS_ORIGINS", "").split(",")
+    if origin.strip()
+]
+if "*" in ALLOWED_ORIGINS:
+    raise RuntimeError("CORS_ORIGINS must list explicit trusted origins; wildcard origins are not allowed.")
+
+try:
+    SESSION_EXPIRE_HOURS = int(os.getenv("SESSION_EXPIRE_HOURS", "12"))
+except ValueError as exc:
+    raise RuntimeError("SESSION_EXPIRE_HOURS must be an integer between 1 and 24.") from exc
+if not 1 <= SESSION_EXPIRE_HOURS <= 24:
+    raise RuntimeError("SESSION_EXPIRE_HOURS must be an integer between 1 and 24.")
+try:
+    FILL_THRESHOLD = int(os.getenv("FILL_THRESHOLD", "80"))
+except ValueError as exc:
+    raise RuntimeError("FILL_THRESHOLD must be an integer between 0 and 100.") from exc
+if not 0 <= FILL_THRESHOLD <= 100:
+    raise RuntimeError("FILL_THRESHOLD must be an integer between 0 and 100.")
+
+@asynccontextmanager
+async def lifespan(_: FastAPI):
+    _jwt_secret()
+    yield
+
+
 app = FastAPI(
     title="Tumakuru City Corporation — Smart Waste Command Center",
     description="ತುಮಕೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ (TMP) IoT Waste Management & Fleet Command Portal",
-    version="3.0.0"
+    version="3.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
-    allow_methods=["*"],
-    allow_headers=["*"],
+    allow_origins=ALLOWED_ORIGINS,
+    allow_credentials=False,
+    allow_methods=["GET", "POST", "PUT"],
+    allow_headers=["Authorization", "Content-Type"],
 )
-
-# ---------------------------------------------------------------------------
-# TUMAKURU MUNICIPAL CORPORATION STAFF CREDENTIALS & ROLES
-# ---------------------------------------------------------------------------
-TUMAKURU_STAFF_USERS: Dict[str, Dict[str, Any]] = {
-    "commissioner.tumkur": {
-        "user_id": "commissioner.tumkur",
-        "password": "tumkur@swms2026",
-        "name": "Sri B. V. Ashwath, IAS",
-        "designation": "Commissioner, Tumakuru City Corporation",
-        "badge_id": "TMP-COMM-001",
-        "role": "COMMISSIONER",
-        "department": "Tumakuru Mahanagara Palike & Smart City Special Mission",
-        "zone": "ALL_TUMAKURU_ZONES",
-        "avatar": "🏛️",
-        "email": "commissioner@tumkurcity.gov.in"
-    },
-    "officer.central": {
-        "user_id": "officer.central",
-        "password": "central@tumkur2026",
-        "name": "Dr. Manjunatha Swamy, KAS",
-        "designation": "Zonal Sanitation Officer (Central & Mandipet)",
-        "badge_id": "TMP-ZONE-101",
-        "role": "ZONAL_OFFICER",
-        "department": "Central Heritage & Commercial Markets Zone",
-        "zone": "ZONE_CENTRAL",
-        "avatar": "👨‍💼",
-        "email": "officer.central@tumkurcity.gov.in"
-    },
-    "officer.sit": {
-        "user_id": "officer.sit",
-        "password": "sit@tumkur2026",
-        "name": "Smt. Shailaja R. Reddy",
-        "designation": "Zonal Sanitation Officer (SIT & Vasanthanarasapura)",
-        "badge_id": "TMP-ZONE-204",
-        "role": "ZONAL_OFFICER",
-        "department": "North Tech & Industrial Corridor SWM Cell",
-        "zone": "ZONE_NORTH_TECH",
-        "avatar": "👩‍💼",
-        "email": "officer.sit@tumkurcity.gov.in"
-    },
-    "officer.siddaganga": {
-        "user_id": "officer.siddaganga",
-        "password": "mutt@tumkur2026",
-        "name": "Sri C. N. Shivakumar",
-        "designation": "Zonal Officer (Sri Siddaganga Mutt Pilgrim Zone)",
-        "badge_id": "TMP-ZONE-308",
-        "role": "ZONAL_OFFICER",
-        "department": "Kyathsandra & Sri Siddaganga Mutt Pilgrim SWM Cell",
-        "zone": "ZONE_PILGRIM_SOUTH",
-        "avatar": "👨‍💼",
-        "email": "officer.mutt@tumkurcity.gov.in"
-    },
-    "inspector.tumkur": {
-        "user_id": "inspector.tumkur",
-        "password": "staff@tumkur2026",
-        "name": "Sri H. N. Nagaraj",
-        "designation": "Senior Chief Sanitary Inspector (TMP)",
-        "badge_id": "TMP-INSP-702",
-        "role": "SANITATION_INSPECTOR",
-        "department": "Tumakuru Urban Sanitation & IoT Sensor Grid Unit",
-        "zone": "ZONE_CENTRAL",
-        "avatar": "👷",
-        "email": "inspector.nagaraj@tumkurcity.gov.in"
-    }
-}
 
 # ---------------------------------------------------------------------------
 # REGISTERED USERS STORE (self-service corporation account sign-up)
-# Persisted to a JSON file so accounts survive server restarts
+# Persisted outside the source tree so account data is not committed.
 # ---------------------------------------------------------------------------
-_REGISTERED_USERS_FILE = os.path.join(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
-    "alert_engine", "registered_users.json"
+_REGISTERED_USERS_FILE = os.getenv(
+    "REGISTERED_USERS_FILE",
+    os.path.join(PROJECT_ROOT, ".data", "registered_users.json"),
 )
+if not os.path.isabs(_REGISTERED_USERS_FILE):
+    _REGISTERED_USERS_FILE = os.path.join(PROJECT_ROOT, _REGISTERED_USERS_FILE)
 
 ROLE_AVATARS = {
     "COMMISSIONER": "🏛️",
@@ -137,32 +121,219 @@ ROLE_AVATARS = {
     "STAFF": "🧑‍💼",
 }
 
+
 def _hash_password(password: str) -> str:
-    """SHA-256 password hash with a salt prefix."""
-    salt = "SWMS_TMP_SALT_2026"
-    return hashlib.sha256(f"{salt}{password}".encode()).hexdigest()
+    """Hash a password with Argon2id and a per-password random salt."""
+    return PASSWORD_HASHER.hash(password)
+
+
+def _load_staff_users() -> Dict[str, Dict[str, Any]]:
+    """Load staff accounts provisioned with Argon2 hashes through the environment."""
+    raw_users = os.getenv("STAFF_USERS_JSON", "{}")
+    try:
+        configured_users = json.loads(raw_users)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError("STAFF_USERS_JSON must contain a valid JSON object.") from exc
+    if not isinstance(configured_users, dict):
+        raise RuntimeError("STAFF_USERS_JSON must contain a JSON object keyed by user ID.")
+
+    users: Dict[str, Dict[str, Any]] = {}
+    for user_id, account in configured_users.items():
+        if not isinstance(user_id, str) or not isinstance(account, dict):
+            raise RuntimeError("Each STAFF_USERS_JSON entry must be a user ID and account object.")
+        password_hash = account.get("password_hash", "")
+        role = str(account.get("role", "")).upper()
+        if not isinstance(password_hash, str) or not password_hash.startswith("$argon2"):
+            raise RuntimeError("Staff accounts must use Argon2 password hashes.")
+        if role not in PRIVILEGED_ROLES:
+            raise RuntimeError("Staff account roles must be configured privileged roles.")
+        users[user_id] = {
+            "user_id": user_id,
+            "password_hash": password_hash,
+            "name": str(account.get("name", "Municipal Staff")),
+            "designation": str(account.get("designation", "Municipal Staff")),
+            "badge_id": str(account.get("badge_id", "")),
+            "role": role,
+            "department": str(account.get("department", "Municipal Corporation")),
+            "zone": str(account.get("zone", "ALL")),
+            "avatar": ROLE_AVATARS.get(role, "🧑‍💼"),
+            "email": str(account.get("email", "")),
+            "account_type": "STAFF",
+        }
+    return users
+
+
+TUMAKURU_STAFF_USERS = _load_staff_users()
+
+
+def _legacy_password_matches(password: str, stored_hash: str) -> bool:
+    """Verify old hashes only when an operator supplies the migration salt temporarily."""
+    legacy_salt = os.getenv("LEGACY_PASSWORD_SALT", "")
+    if not legacy_salt or not isinstance(stored_hash, str) or not re.fullmatch(r"[a-f0-9]{64}", stored_hash):
+        return False
+    candidate = hashlib.sha256(f"{legacy_salt}{password}".encode()).hexdigest()
+    return hmac.compare_digest(candidate, stored_hash)
+
 
 def _load_registered_users() -> Dict[str, Dict[str, Any]]:
+    if not os.path.exists(_REGISTERED_USERS_FILE):
+        return {}
     try:
-        if os.path.exists(_REGISTERED_USERS_FILE):
-            with open(_REGISTERED_USERS_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-    except Exception:
-        pass
-    return {}
+        with open(_REGISTERED_USERS_FILE, "r", encoding="utf-8") as user_file:
+            users = json.load(user_file)
+    except (OSError, json.JSONDecodeError) as exc:
+        raise RuntimeError("Could not read the registered-user store.") from exc
+    if not isinstance(users, dict) or any(not isinstance(user, dict) for user in users.values()):
+        raise RuntimeError("The registered-user store has an invalid format.")
+    return users
+
 
 def _save_registered_users(users: Dict[str, Dict[str, Any]]) -> None:
+    store_dir = os.path.dirname(_REGISTERED_USERS_FILE)
+    os.makedirs(store_dir, mode=0o700, exist_ok=True)
+    temp_path = ""
     try:
-        os.makedirs(os.path.dirname(_REGISTERED_USERS_FILE), exist_ok=True)
-        with open(_REGISTERED_USERS_FILE, "w", encoding="utf-8") as f:
-            json.dump(users, f, indent=2, ensure_ascii=False)
-    except Exception:
-        pass
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=store_dir,
+            delete=False,
+        ) as user_file:
+            temp_path = user_file.name
+            json.dump(users, user_file, indent=2, ensure_ascii=False)
+        if os.name == "posix":
+            os.chmod(temp_path, 0o600)
+        os.replace(temp_path, _REGISTERED_USERS_FILE)
+    except OSError:
+        if temp_path and os.path.exists(temp_path):
+            os.unlink(temp_path)
+        raise
 
 # Load persisted registered users at startup
 REGISTERED_USERS: Dict[str, Dict[str, Any]] = _load_registered_users()
 
 ACTIVE_AUTH_SESSIONS: Dict[str, Dict[str, Any]] = {}
+
+
+def _jwt_secret() -> str:
+    secret = os.getenv("JWT_SECRET_KEY", "")
+    if len(secret.encode("utf-8")) < 32:
+        raise RuntimeError("JWT_SECRET_KEY must be configured with at least 32 bytes of random data.")
+    return secret
+
+
+def _issue_access_token(user: Dict[str, Any]) -> str:
+    now = datetime.now(timezone.utc)
+    expires_at = now + timedelta(hours=SESSION_EXPIRE_HOURS)
+    now_timestamp = now.timestamp()
+    for existing_id, session in list(ACTIVE_AUTH_SESSIONS.items()):
+        if session["expires_at"] <= now_timestamp:
+            ACTIVE_AUTH_SESSIONS.pop(existing_id, None)
+    token_id = secrets.token_urlsafe(16)
+    token = jwt.encode(
+        {
+            "sub": user["user_id"],
+            "role": user.get("role", "STAFF"),
+            "account_type": user.get("account_type", "REGISTERED"),
+            "iat": now,
+            "exp": expires_at,
+            "iss": JWT_ISSUER,
+            "aud": JWT_AUDIENCE,
+            "jti": token_id,
+        },
+        _jwt_secret(),
+        algorithm="HS256",
+    )
+    ACTIVE_AUTH_SESSIONS[token_id] = {"expires_at": expires_at.timestamp()}
+    return token
+
+
+async def get_authenticated_user(
+    authorization: Optional[str] = Header(None),
+) -> Dict[str, Any]:
+    if not authorization:
+        raise HTTPException(
+            status_code=401,
+            detail="Authentication required.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    scheme, separator, token = authorization.partition(" ")
+    if not separator or scheme.lower() != "bearer" or not token.strip():
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    try:
+        claims = jwt.decode(
+            token.strip(),
+            _jwt_secret(),
+            algorithms=["HS256"],
+            issuer=JWT_ISSUER,
+            audience=JWT_AUDIENCE,
+            options={"require": ["sub", "exp", "iat", "jti", "iss", "aud", "role"]},
+        )
+    except jwt.InvalidTokenError:
+        logger.info("Authentication rejected: invalid or expired token.")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        ) from None
+
+    token_id = claims.get("jti")
+    if not isinstance(token_id, str):
+        raise HTTPException(status_code=401, detail="Invalid or expired authentication token.")
+    session = ACTIVE_AUTH_SESSIONS.get(token_id)
+    if not session or session["expires_at"] <= time.time():
+        ACTIVE_AUTH_SESSIONS.pop(token_id, None)
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid or expired authentication token.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+
+    user_id = claims["sub"]
+    user = TUMAKURU_STAFF_USERS.get(user_id) or REGISTERED_USERS.get(user_id)
+    if not user:
+        raise HTTPException(status_code=401, detail="Invalid or expired authentication token.")
+    account_type = user.get("account_type", "REGISTERED")
+    role = user.get("role", "STAFF") if account_type == "STAFF" else "STAFF"
+    if claims.get("role") != role or claims.get("account_type") != account_type:
+        raise HTTPException(status_code=401, detail="Invalid or expired authentication token.")
+
+    public_user = _build_session({**user, "role": role, "account_type": account_type})
+    public_user["_jti"] = token_id
+    return public_user
+
+
+def require_roles(*allowed_roles: str):
+    async def role_dependency(
+        user: Dict[str, Any] = Depends(get_authenticated_user),
+    ) -> Dict[str, Any]:
+        if user.get("role") not in allowed_roles:
+            raise HTTPException(status_code=403, detail="You are not authorized to perform this action.")
+        return user
+
+    return role_dependency
+
+
+async def require_iot_device(authorization: Optional[str] = Header(None)) -> None:
+    configured_token = os.getenv("IOT_API_TOKEN", "")
+    if not configured_token:
+        raise HTTPException(status_code=503, detail="IoT ingestion is not configured.")
+    scheme, separator, supplied_token = (authorization or "").partition(" ")
+    if (
+        not separator
+        or scheme.lower() != "bearer"
+        or not hmac.compare_digest(supplied_token, configured_token)
+    ):
+        logger.info("IoT ingestion rejected: invalid device authentication.")
+        raise HTTPException(
+            status_code=401,
+            detail="Invalid device authentication.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
 
 # ---------------------------------------------------------------------------
 # TUMAKURU CITY ZONAL & WARD GEOGRAPHIC REPOSITORY (13.3392° N, 77.1018° E)
@@ -172,7 +343,7 @@ CITY_ZONES = {
         "id": "ZONE_CENTRAL",
         "name": "Central Heritage & Mandipet Wholesale Market Zone",
         "kannada_name": "ಕೇಂದ್ರ ಮಂಡಿಪೇಟೆ ವಲಯ",
-        "officer": "Dr. Manjunatha Swamy, KAS",
+        "officer": "Assigned sanitation officer",
         "wards": ["Ward 08 (Ashoka Nagar & KSRTC)", "Ward 12 (MG Road Town Hall)", "Ward 15 (Mandipet Market)"],
         "color": "#3b82f6"
     },
@@ -180,7 +351,7 @@ CITY_ZONES = {
         "id": "ZONE_NORTH_TECH",
         "name": "North Education & Vasanthanarasapura Industrial Corridor",
         "kannada_name": "ಉತ್ತರ ತಾಂತ್ರಿಕ ಮತ್ತು ಕೈಗಾರಿಕಾ ವಲಯ",
-        "officer": "Smt. Shailaja R. Reddy",
+        "officer": "Assigned sanitation officer",
         "wards": ["Ward 24 (SIT College Campus)", "Ward 28 (Vasanthanarasapura Ind. Hub)"],
         "color": "#06b6d4"
     },
@@ -188,7 +359,7 @@ CITY_ZONES = {
         "id": "ZONE_PILGRIM_SOUTH",
         "name": "South Spiritual Pilgrim Hub (Sri Siddaganga Mutt & Kyathsandra)",
         "kannada_name": "ದಕ್ಷಿಣ ಶ್ರೀ ಸಿದ್ದಗಂಗಾ ಮಠ ಯಾತ್ರಾ ವಲಯ",
-        "officer": "Sri C. N. Shivakumar",
+        "officer": "Assigned sanitation officer",
         "wards": ["Ward 32 (Siddaganga Mutt)", "Ward 35 (SSMC Hospital Agrahara)"],
         "color": "#10b981"
     },
@@ -196,7 +367,7 @@ CITY_ZONES = {
         "id": "ZONE_WEST_TRANSIT",
         "name": "West Railway, Amanikere Eco-Park & Batwadi Highway Belt",
         "kannada_name": "ಪಶ್ಚಿಮ ರೈಲ್ವೆ ಮತ್ತು ಅಮಾನಿಕೆರೆ ವಲಯ",
-        "officer": "Sri G. Govindaraju",
+        "officer": "Assigned sanitation officer",
         "wards": ["Ward 04 (Tumakuru Railway Junction)", "Ward 19 (Batwadi BH Road)", "Ward 22 (Amanikere Lake)"],
         "color": "#f59e0b"
     }
@@ -378,8 +549,7 @@ FLEET_VEHICLES: List[Dict[str, Any]] = [
         "id": "TRUCK-KA06-01",
         "vehicle_num": "KA-06-G-4401",
         "type": "Heavy EV Compactor (12 Ton)",
-        "driver": "Ramesh Gowda",
-        "phone": "+91 98450 12345",
+        "driver": "Assigned sanitation operator",
         "zone": "ZONE_CENTRAL",
         "capacity_filled_pct": 74,
         "battery_pct": 84,
@@ -394,8 +564,7 @@ FLEET_VEHICLES: List[Dict[str, Any]] = [
         "id": "TRUCK-KA06-02",
         "vehicle_num": "KA-06-G-5512",
         "type": "Siddaganga Pilgrim Express (10 Ton)",
-        "driver": "Basavaraju K.",
-        "phone": "+91 98450 67890",
+        "driver": "Assigned sanitation operator",
         "zone": "ZONE_PILGRIM_SOUTH",
         "capacity_filled_pct": 82,
         "battery_pct": 72,
@@ -410,8 +579,7 @@ FLEET_VEHICLES: List[Dict[str, Any]] = [
         "id": "TRUCK-KA06-03",
         "vehicle_num": "KA-06-G-8890",
         "type": "SIT & Industrial EV Carrier (8 Ton)",
-        "driver": "Chandrakanth N.",
-        "phone": "+91 98450 33211",
+        "driver": "Assigned sanitation operator",
         "zone": "ZONE_NORTH_TECH",
         "capacity_filled_pct": 38,
         "battery_pct": 92,
@@ -426,8 +594,7 @@ FLEET_VEHICLES: List[Dict[str, Any]] = [
         "id": "TRUCK-KA06-04",
         "vehicle_num": "KA-06-G-9921",
         "type": "Railway & Lake Rapid Unit (5 Ton)",
-        "driver": "Shivanna Tumkur",
-        "phone": "+91 98450 88992",
+        "driver": "Assigned sanitation operator",
         "zone": "ZONE_WEST_TRANSIT",
         "capacity_filled_pct": 65,
         "battery_pct": 80,
@@ -443,8 +610,12 @@ FLEET_VEHICLES: List[Dict[str, Any]] = [
 ACTIVE_ALERTS: List[Dict[str, Any]] = []
 ALERT_HISTORY: List[Dict[str, Any]] = []
 STATE_MACHINE = BinStateMachine()
-FILL_THRESHOLD = 80
-LOG_FILE_PATH = os.path.join(PROJECT_ROOT, "alert_engine", "alert_log.csv")
+LOG_FILE_PATH = os.getenv(
+    "CSV_AUDIT_LOG_PATH",
+    os.path.join(PROJECT_ROOT, "alert_engine", "alert_log.csv"),
+)
+if not os.path.isabs(LOG_FILE_PATH):
+    LOG_FILE_PATH = os.path.join(PROJECT_ROOT, LOG_FILE_PATH)
 
 
 def _init_tumkur_seed_alerts():
@@ -496,7 +667,8 @@ class ConnectionManager:
         for connection in list(self.active_connections):
             try:
                 await connection.send_json(message)
-            except Exception:
+            except (WebSocketDisconnect, RuntimeError):
+                logger.debug("Removing a closed WebSocket connection.")
                 self.disconnect(connection)
 
 ws_manager = ConnectionManager()
@@ -538,31 +710,57 @@ dispatcher = AlertDispatcher(
 # STAFF AUTHENTICATION & SELF-SERVICE REGISTRATION ENDPOINTS
 # ---------------------------------------------------------------------------
 class LoginPayload(BaseModel):
-    user_id: Optional[str] = None
-    username: Optional[str] = None
-    password: str
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    username: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    password: str = Field(min_length=1, max_length=1024)
+
+    @model_validator(mode="after")
+    def require_user_identifier(self):
+        if not self.user_id and not self.username:
+            raise ValueError("A user ID is required.")
+        return self
+
 
 class RegisterPayload(BaseModel):
-    user_id: str
-    password: str
-    confirm_password: str
-    full_name: str
-    corporation_name: str
-    designation: Optional[str] = "Corporation Staff"
-    role: Optional[str] = "STAFF"
-    city: Optional[str] = "Tumakuru"
-    email: Optional[str] = ""
-    phone: Optional[str] = ""
+    model_config = ConfigDict(extra="forbid")
 
-def _build_session(user: Dict[str, Any], token: str) -> Dict[str, Any]:
-    """Build a standardised session dict from any user record."""
+    user_id: str = Field(min_length=4, max_length=64, pattern=r"^[a-zA-Z0-9._ -]+$")
+    password: str = Field(min_length=12, max_length=256)
+    confirm_password: str = Field(min_length=12, max_length=256)
+    full_name: str = Field(min_length=1, max_length=120)
+    corporation_name: str = Field(min_length=1, max_length=120)
+    designation: Optional[str] = Field(default="Corporation Staff", max_length=120)
+    role: Optional[str] = Field(default="STAFF", max_length=40)
+    city: Optional[str] = Field(default="Tumakuru", max_length=80)
+    email: Optional[str] = Field(default="", max_length=254)
+    phone: Optional[str] = Field(default="", max_length=32)
+
+
+class BinReadingPayload(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    site_id: str = Field(min_length=12, max_length=12, pattern=r"^SITE_TUM_\d{3}$")
+    bin_type: str = Field(pattern=r"^(organic|dry)$")
+    fill_percent: int = Field(ge=0, le=100)
+    distance_cm: Optional[float] = Field(default=None, ge=0, le=70, allow_inf_nan=False)
+    timestamp: Optional[int] = Field(default=None, ge=0)
+    alert_triggered: Optional[bool] = False
+    device_status: str = Field(default="online", pattern=r"^(online|offline)$")
+
+
+def _build_session(user: Dict[str, Any]) -> Dict[str, Any]:
+    """Build a public session profile without embedding an access token."""
+    user_id = user.get("user_id", "")
+    registered = user.get("account_type", "REGISTERED") != "STAFF"
+    role = "STAFF" if registered else user.get("role", "STAFF")
     return {
-        "token": token,
         "user_id": user["user_id"],
         "name": user["name"],
         "designation": user.get("designation", "Corporation Staff"),
-        "badge_id": user.get("badge_id", f"REG-{user['user_id'][:6].upper()}"),
-        "role": user.get("role", "STAFF"),
+        "badge_id": user.get("badge_id", f"REG-{user_id[:6].upper()}"),
+        "role": role,
         "department": user.get("department", user.get("corporation_name", "Municipal Corporation")),
         "zone": user.get("zone", "ALL"),
         "avatar": user.get("avatar", "🏢"),
@@ -573,31 +771,25 @@ def _build_session(user: Dict[str, Any], token: str) -> Dict[str, Any]:
         "login_time": datetime.now().isoformat()
     }
 
-@app.post("/api/auth/register")
+
+@app.post("/api/auth/register", status_code=201)
 async def register_user(payload: RegisterPayload):
     """Self-service corporation account registration."""
     uid = payload.user_id.strip().lower().replace(" ", ".")
 
-    # Validation
-    if len(uid) < 4:
-        raise HTTPException(status_code=400, detail="User ID must be at least 4 characters.")
-    if len(payload.password) < 6:
-        raise HTTPException(status_code=400, detail="Password must be at least 6 characters.")
     if payload.password != payload.confirm_password:
         raise HTTPException(status_code=400, detail="Passwords do not match.")
     if not payload.full_name.strip():
         raise HTTPException(status_code=400, detail="Full name is required.")
     if not payload.corporation_name.strip():
         raise HTTPException(status_code=400, detail="Corporation / Organisation name is required.")
-
-    # Check duplicates against both hardcoded staff and registered users
     if uid in TUMAKURU_STAFF_USERS:
         raise HTTPException(status_code=409, detail="User ID is reserved. Please choose a different one.")
     if uid in REGISTERED_USERS:
         raise HTTPException(status_code=409, detail="User ID already registered. Please log in.")
 
-    role = payload.role.upper() if payload.role else "STAFF"
-    avatar = ROLE_AVATARS.get(role, "🏢")
+    role = "STAFF"
+    avatar = ROLE_AVATARS[role]
     badge_id = f"REG-{uid[:6].upper()}-{secrets.token_hex(3).upper()}"
 
     new_user: Dict[str, Any] = {
@@ -618,15 +810,17 @@ async def register_user(payload: RegisterPayload):
         "registered_at": datetime.now().isoformat()
     }
 
+    updated_users = {**REGISTERED_USERS, uid: new_user}
+    try:
+        _save_registered_users(updated_users)
+    except OSError:
+        logger.exception("Could not persist a newly registered account.")
+        raise HTTPException(status_code=503, detail="Registration is temporarily unavailable.") from None
     REGISTERED_USERS[uid] = new_user
-    _save_registered_users(REGISTERED_USERS)
 
-    # Auto-login after registration
-    token = f"tmp_tok_{secrets.token_hex(24)}"
-    session_data = _build_session(new_user, token)
-    ACTIVE_AUTH_SESSIONS[token] = session_data
-
-    log_alert("AUTH", "SYSTEM", 0, f"NEW_USER_REGISTERED_{uid}", log_file=LOG_FILE_PATH)
+    session_data = _build_session(new_user)
+    token = _issue_access_token(new_user)
+    logger.info("Account registration completed.")
     return {
         "status": "REGISTERED",
         "message": f"Account created! Welcome, {new_user['name']}",
@@ -636,64 +830,66 @@ async def register_user(payload: RegisterPayload):
 
 @app.post("/api/auth/login")
 async def staff_login(payload: LoginPayload):
-    uid = (payload.user_id or payload.username or "").strip()
+    uid = (payload.user_id or payload.username or "").strip().lower()
+    user = TUMAKURU_STAFF_USERS.get(uid) or REGISTERED_USERS.get(uid)
+    if not user:
+        logger.info("Authentication failed.")
+        raise HTTPException(status_code=401, detail="Invalid user ID or password.")
 
-    # 1. Check hardcoded TMP staff (plaintext passwords, legacy accounts)
-    staff = TUMAKURU_STAFF_USERS.get(uid)
-    if staff and staff["password"] == payload.password:
-        token = f"tmp_tok_{secrets.token_hex(24)}"
-        session_data = _build_session({**staff, "account_type": "TMP_STAFF"}, token)
-        ACTIVE_AUTH_SESSIONS[token] = session_data
-        log_alert("AUTH", "SYSTEM", 0, f"LOGIN_SUCCESS_{uid}", log_file=LOG_FILE_PATH)
-        return {"status": "SUCCESS", "message": f"Welcome, {staff['name']}", "token": token, "user": session_data}
+    stored_hash = user.get("password_hash", "")
+    password_verified = False
+    legacy_hash = bool(re.fullmatch(r"[a-f0-9]{64}", stored_hash))
+    if legacy_hash:
+        password_verified = _legacy_password_matches(payload.password, stored_hash)
+        if password_verified:
+            user["password_hash"] = _hash_password(payload.password)
+            try:
+                _save_registered_users(REGISTERED_USERS)
+            except OSError:
+                user["password_hash"] = stored_hash
+                logger.exception("Could not upgrade a legacy password hash.")
+                raise HTTPException(status_code=503, detail="Sign-in is temporarily unavailable.") from None
+    else:
+        try:
+            password_verified = PASSWORD_HASHER.verify(stored_hash, payload.password)
+        except (VerifyMismatchError, VerificationError, InvalidHashError):
+            password_verified = False
 
-    # 2. Check self-registered users (hashed passwords)
-    reg_user = REGISTERED_USERS.get(uid)
-    if reg_user and reg_user.get("password_hash") == _hash_password(payload.password):
-        token = f"tmp_tok_{secrets.token_hex(24)}"
-        session_data = _build_session(reg_user, token)
-        ACTIVE_AUTH_SESSIONS[token] = session_data
-        log_alert("AUTH", "SYSTEM", 0, f"LOGIN_SUCCESS_{uid}", log_file=LOG_FILE_PATH)
-        return {"status": "SUCCESS", "message": f"Welcome, {reg_user['name']}", "token": token, "user": session_data}
+    if not password_verified:
+        logger.info("Authentication failed.")
+        raise HTTPException(status_code=401, detail="Invalid user ID or password.")
 
-    raise HTTPException(status_code=401, detail="Invalid User ID or Password. Please check your credentials.")
+    token = _issue_access_token(user)
+    session_data = _build_session(user)
+    logger.info("Authentication succeeded.")
+    return {
+        "status": "SUCCESS",
+        "message": f"Welcome, {user.get('name', 'Staff')}",
+        "token": token,
+        "user": session_data,
+    }
 
 @app.get("/api/auth/me")
-async def get_current_user(authorization: Optional[str] = Header(None)):
-    if not authorization:
-        raise HTTPException(status_code=401, detail="Missing Authorization token")
-    token = authorization.replace("Bearer ", "").strip()
-    session = ACTIVE_AUTH_SESSIONS.get(token)
-    if not session:
-        if token == "demo_admin_token":
-            return _build_session({**TUMAKURU_STAFF_USERS["commissioner.tumkur"], "account_type": "TMP_STAFF"}, token)
-        raise HTTPException(status_code=401, detail="Session expired or invalid")
-    return session
+async def get_current_user(
+    user: Dict[str, Any] = Depends(get_authenticated_user),
+):
+    return {key: value for key, value in user.items() if not key.startswith("_")}
 
 @app.post("/api/auth/logout")
-async def staff_logout(authorization: Optional[str] = Header(None)):
-    if authorization:
-        token = authorization.replace("Bearer ", "").strip()
-        ACTIVE_AUTH_SESSIONS.pop(token, None)
-    return {"status": "LOGGED_OUT", "message": "Municipal session ended. Have a great day!"}
+async def staff_logout(
+    user: Dict[str, Any] = Depends(get_authenticated_user),
+):
+    ACTIVE_AUTH_SESSIONS.pop(user["_jti"], None)
+    return {"status": "LOGGED_OUT", "message": "Session ended."}
 
 @app.get("/api/auth/demo-accounts")
 async def get_demo_accounts():
-    return [
-        {
-            "user_id": u["user_id"],
-            "password": u["password"],
-            "name": u["name"],
-            "designation": u["designation"],
-            "badge_id": u["badge_id"],
-            "role": u["role"],
-            "avatar": u["avatar"]
-        }
-        for u in TUMAKURU_STAFF_USERS.values()
-    ]
+    return []
 
 @app.get("/api/auth/registered-users")
-async def get_registered_users():
+async def get_registered_users(
+    _: Dict[str, Any] = Depends(require_roles("ADMIN", "COMMISSIONER")),
+):
     """List all self-registered corporation accounts (admin view)."""
     return {
         "total": len(REGISTERED_USERS),
@@ -702,7 +898,7 @@ async def get_registered_users():
                 "user_id": u["user_id"],
                 "name": u["name"],
                 "corporation_name": u["corporation_name"],
-                "role": u["role"],
+                "role": "STAFF",
                 "avatar": u["avatar"],
                 "city": u.get("city", ""),
                 "registered_at": u.get("registered_at", "")
@@ -721,28 +917,28 @@ async def get_all_readings():
 
 @app.get("/readings/{site_id}/{bin_type}.json")
 async def get_single_bin_reading(site_id: str, bin_type: str):
+    if site_id not in CITY_SITES or bin_type not in {"organic", "dry"}:
+        raise HTTPException(status_code=404, detail="Bin reading not found.")
     site_data = DB_STORE["readings"].get(site_id)
     if not site_data or bin_type not in site_data:
-        raise HTTPException(status_code=404, detail="Bin reading not found")
+        raise HTTPException(status_code=404, detail="Bin reading not found.")
     return site_data[bin_type]
 
-class BinReadingPayload(BaseModel):
-    site_id: str
-    bin_type: str
-    fill_percent: int
-    distance_cm: Optional[float] = None
-    timestamp: Optional[int] = None
-    alert_triggered: Optional[bool] = False
-    device_status: Optional[str] = "online"
-
-@app.put("/readings/{site_id}/{bin_type}.json")
+@app.put(
+    "/readings/{site_id}/{bin_type}.json",
+    dependencies=[Depends(require_iot_device)],
+)
 async def put_bin_reading(site_id: str, bin_type: str, reading: BinReadingPayload):
-    if site_id not in DB_STORE["readings"]:
-        DB_STORE["readings"][site_id] = {}
+    if site_id not in CITY_SITES:
+        raise HTTPException(status_code=404, detail="Unknown site.")
+    if bin_type not in {"organic", "dry"}:
+        raise HTTPException(status_code=404, detail="Unknown bin type.")
+    if reading.site_id != site_id or reading.bin_type != bin_type:
+        raise HTTPException(status_code=422, detail="Path and payload identifiers must match.")
 
     fill = reading.fill_percent
     dist = reading.distance_cm if reading.distance_cm is not None else round(50.0 * (1.0 - (fill / 100.0)), 1)
-    ts = reading.timestamp or int(time.time())
+    ts = reading.timestamp if reading.timestamp is not None else int(time.time())
     alert_flag = fill >= FILL_THRESHOLD
 
     data = {
@@ -856,27 +1052,45 @@ async def get_fleet_status():
 
 
 class DispatchTruckPayload(BaseModel):
-    truck_id: Optional[str] = None
-    target_site_id: Optional[str] = None
-    site_id: Optional[str] = None
-    urgency: Optional[str] = "HIGH"
+    model_config = ConfigDict(extra="forbid")
+
+    truck_id: Optional[str] = Field(default=None, min_length=1, max_length=40)
+    target_site_id: Optional[str] = Field(default=None, min_length=12, max_length=12)
+    site_id: Optional[str] = Field(default=None, min_length=12, max_length=12)
+    urgency: Optional[str] = Field(default="HIGH", pattern=r"^(LOW|MEDIUM|HIGH|CRITICAL)$")
+
+    @model_validator(mode="after")
+    def reject_conflicting_site_ids(self):
+        if self.target_site_id and self.site_id and self.target_site_id != self.site_id:
+            raise ValueError("target_site_id and site_id must match when both are provided.")
+        return self
 
 
 @app.post("/api/fleet/dispatch")
-async def dispatch_truck(payload: DispatchTruckPayload):
+async def dispatch_truck(
+    payload: DispatchTruckPayload,
+    _: Dict[str, Any] = Depends(require_roles(*PRIVILEGED_ROLES)),
+):
     site_key = payload.target_site_id or payload.site_id or "SITE_TUM_001"
     site = CITY_SITES.get(site_key)
     if not site:
         raise HTTPException(status_code=404, detail="Target Site not found in Tumakuru jurisdiction")
 
-    # Find specified truck or auto-assign first available/idle EV truck
+    available_statuses = {"IDLE", "AVAILABLE", "RETURNING", "ON_PATROL"}
     if payload.truck_id:
         truck = next((t for t in FLEET_VEHICLES if t["id"] == payload.truck_id), None)
+        if not truck:
+            raise HTTPException(status_code=404, detail="Unknown sanitation vehicle.")
+        if truck.get("status") not in available_statuses:
+            raise HTTPException(status_code=409, detail="The selected vehicle is not available.")
     else:
-        truck = next((t for t in FLEET_VEHICLES if t.get("status") in ["IDLE", "AVAILABLE", "RETURNING"]), FLEET_VEHICLES[0])
+        truck = next(
+            (vehicle for vehicle in FLEET_VEHICLES if vehicle.get("status") in available_statuses),
+            None,
+        )
 
     if not truck:
-        raise HTTPException(status_code=404, detail="No active sanitation vehicles available for dispatch")
+        raise HTTPException(status_code=409, detail="No sanitation vehicles are currently available.")
 
     truck["status"] = "EN_ROUTE"
     truck["current_target"] = f"{site['name']} ({site['ward']})"
@@ -955,7 +1169,10 @@ async def get_alerts():
 
 
 @app.post("/api/alerts/acknowledge/{alert_id}")
-async def acknowledge_alert(alert_id: str):
+async def acknowledge_alert(
+    alert_id: str,
+    _: Dict[str, Any] = Depends(require_roles(*PRIVILEGED_ROLES)),
+):
     for a in ACTIVE_ALERTS:
         if a.get("id") == alert_id:
             a["status"] = "ACKNOWLEDGED"
@@ -966,7 +1183,9 @@ async def acknowledge_alert(alert_id: str):
 
 
 @app.get("/api/logs/csv")
-async def get_csv_logs():
+async def get_csv_logs(
+    _: Dict[str, Any] = Depends(require_roles("ADMIN", "COMMISSIONER")),
+):
     if not os.path.exists(LOG_FILE_PATH):
         return PlainTextResponse("timestamp,site_id,bin_type,fill_percent,action_taken\n")
     with open(LOG_FILE_PATH, "r", encoding="utf-8") as f:
@@ -978,15 +1197,29 @@ async def get_csv_logs():
 # SIMULATION & TUMAKURU SCENARIOS
 # ---------------------------------------------------------------------------
 class SimulatorUpdatePayload(BaseModel):
-    site_id: str
-    bin_type: str
-    fill_percent: int
-    noise_cm: Optional[float] = 0.0
+    model_config = ConfigDict(extra="forbid")
+
+    site_id: str = Field(min_length=12, max_length=12, pattern=r"^SITE_TUM_\d{3}$")
+    bin_type: str = Field(pattern=r"^(organic|dry)$")
+    fill_percent: int = Field(ge=0, le=100)
+    noise_cm: float = Field(default=0.0, ge=-20, le=20, allow_inf_nan=False)
+
+    @model_validator(mode="after")
+    def validate_measured_distance(self):
+        measured_distance = 50.0 * (1.0 - self.fill_percent / 100.0) + self.noise_cm
+        if not 0 <= measured_distance <= 70:
+            raise ValueError("The simulated distance must remain between 0 and 70 cm.")
+        return self
 
 
 @app.post("/api/simulator/update")
-async def update_simulated_bin(payload: SimulatorUpdatePayload):
-    fill = max(0, min(100, payload.fill_percent))
+async def update_simulated_bin(
+    payload: SimulatorUpdatePayload,
+    _: Dict[str, Any] = Depends(require_roles(*PRIVILEGED_ROLES)),
+):
+    if payload.site_id not in CITY_SITES:
+        raise HTTPException(status_code=404, detail="Unknown site.")
+    fill = payload.fill_percent
     dist = round(50.0 * (1.0 - (fill / 100.0)) + payload.noise_cm, 1)
     
     reading = BinReadingPayload(
@@ -1002,7 +1235,13 @@ async def update_simulated_bin(payload: SimulatorUpdatePayload):
 
 
 @app.post("/api/simulator/empty-bin")
-async def empty_bin(site_id: str, bin_type: str):
+async def empty_bin(
+    site_id: str = Query(min_length=12, max_length=12, pattern=r"^SITE_TUM_\d{3}$"),
+    bin_type: str = Query(pattern=r"^(organic|dry)$"),
+    _: Dict[str, Any] = Depends(require_roles(*PRIVILEGED_ROLES)),
+):
+    if site_id not in CITY_SITES:
+        raise HTTPException(status_code=404, detail="Unknown site.")
     reading = BinReadingPayload(
         site_id=site_id,
         bin_type=bin_type,
@@ -1018,7 +1257,9 @@ async def empty_bin(site_id: str, bin_type: str):
 
 
 @app.post("/api/simulator/city-surge")
-async def trigger_tumkur_surge():
+async def trigger_tumkur_surge(
+    _: Dict[str, Any] = Depends(require_roles(*PRIVILEGED_ROLES)),
+):
     """Simulates Siddaganga Jathre / Market Festival Rush across Tumakuru."""
     for s_id in CITY_SITES:
         org_fill = min(100, random.randint(78, 98))
@@ -1037,7 +1278,9 @@ async def trigger_tumkur_surge():
 # 10-POINT QA ACCEPTANCE TEST RUNNER
 # ---------------------------------------------------------------------------
 @app.post("/api/qa/run-tests")
-async def run_qa_tests():
+async def run_qa_tests(
+    _: Dict[str, Any] = Depends(require_roles(*PRIVILEGED_ROLES)),
+):
     results = []
 
     # Test 1: Sensor accuracy
@@ -1179,8 +1422,10 @@ async def websocket_endpoint(websocket: WebSocket):
             "threshold": FILL_THRESHOLD
         })
         while True:
-            data = await websocket.receive_text()
+            await websocket.receive_text()
     except WebSocketDisconnect:
+        logger.debug("WebSocket client disconnected.")
+    finally:
         ws_manager.disconnect(websocket)
 
 
@@ -1188,6 +1433,12 @@ async def websocket_endpoint(websocket: WebSocket):
 FRONTEND_DIR = os.path.join(PROJECT_ROOT, "frontend")
 if os.path.exists(FRONTEND_DIR):
     app.mount("/static", StaticFiles(directory=FRONTEND_DIR), name="static")
+
+
+@app.get("/api/health")
+async def health_check():
+    return {"status": "ok"}
+
 
 @app.get("/")
 async def serve_index():

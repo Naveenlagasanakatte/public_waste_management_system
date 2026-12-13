@@ -22,8 +22,53 @@ const cityState = {
   markers: {},
   truckMarkers: {},
   hourlyChart: null,
-  segregationChart: null
+  hasLoadedOverview: false,
+  overviewInterval: null
 };
+
+function authHeaders(headers = {}) {
+  if (!cityState.authToken) return headers;
+  return { ...headers, Authorization: `Bearer ${cityState.authToken}` };
+}
+
+function getFillValue(reading) {
+  return typeof reading?.fill_percent === "number" && Number.isFinite(reading.fill_percent)
+    ? reading.fill_percent
+    : null;
+}
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    "&": "&amp;",
+    "<": "&lt;",
+    ">": "&gt;",
+    "\"": "&quot;",
+    "'": "&#39;"
+  })[character]);
+}
+
+async function fetchJson(url, options = {}) {
+  const response = await fetch(url, options);
+  let data;
+  try {
+    data = await response.json();
+  } catch {
+    data = null;
+  }
+  if (!response.ok) {
+    throw new Error(data?.detail || `Request failed (${response.status}).`);
+  }
+  return data;
+}
+
+function setDataStatus(message, state = "ready") {
+  const status = document.getElementById("dataStatusMessage");
+  const banner = document.querySelector(".data-status-banner");
+  const retryButton = document.getElementById("btnRetryOverview");
+  if (status) status.textContent = message;
+  if (banner) banner.dataset.state = state;
+  if (retryButton) retryButton.hidden = state !== "error";
+}
 
 // Web Audio API Alert Chime
 class MunicipalAudio {
@@ -74,6 +119,8 @@ document.addEventListener("DOMContentLoaded", async () => {
   initTabs();
   initAudioToggle();
   initReportExport();
+  const retryOverview = document.getElementById("btnRetryOverview");
+  if (retryOverview) retryOverview.addEventListener("click", fetchCityOverview);
   
   // Check if staff is logged in
   if (cityState.authToken) {
@@ -114,10 +161,14 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (btnSurge) {
     btnSurge.addEventListener("click", async () => {
       try {
-        await fetch("/api/simulator/city-surge", { method: "POST" });
-        alert("⚠️ Tumakuru Festival & Market Rush Surge Simulated! 8 Smart Hubs updated.");
+        await fetchJson("/api/simulator/city-surge", {
+          method: "POST",
+          headers: authHeaders()
+        });
+        await fetchCityOverview();
+        alert("Prototype surge simulation completed.");
       } catch (e) {
-        console.error("Surge error:", e);
+        alert(`Could not run the prototype surge simulation: ${e.message}`);
       }
     });
   }
@@ -179,6 +230,8 @@ function initAuthSystem() {
       const isPwd = pwdInput.type === "password";
       pwdInput.type = isPwd ? "text" : "password";
       btnTogglePwd.textContent = isPwd ? "🙈" : "👁️";
+      btnTogglePwd.setAttribute("aria-label", isPwd ? "Hide password" : "Show password");
+      btnTogglePwd.setAttribute("aria-pressed", String(isPwd));
     });
   }
 
@@ -226,21 +279,10 @@ function initAuthSystem() {
     loginForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const userId = document.getElementById("loginUserId").value.trim();
-      const password = document.getElementById("loginPassword").value.trim();
+      const password = document.getElementById("loginPassword").value;
       await performLogin(userId, password);
     });
   }
-
-  // 1-Click Demo Account Buttons — pass credentials directly, no form event dispatch
-  document.querySelectorAll(".demo-chip-btn").forEach(btn => {
-    btn.addEventListener("click", async () => {
-      const u = btn.getAttribute("data-user");
-      const p = btn.getAttribute("data-pwd");
-      document.getElementById("loginUserId").value = u;
-      document.getElementById("loginPassword").value = p;
-      await performLogin(u, p);
-    });
-  });
 
   // Register password toggle
   const btnToggleRegPwd = document.getElementById("btnToggleRegPwd");
@@ -250,6 +292,8 @@ function initAuthSystem() {
       const show = regPwdInput.type === "password";
       regPwdInput.type = show ? "text" : "password";
       btnToggleRegPwd.textContent = show ? "🙈" : "👁️";
+      btnToggleRegPwd.setAttribute("aria-label", show ? "Hide password" : "Show password");
+      btnToggleRegPwd.setAttribute("aria-pressed", String(show));
     });
   }
 
@@ -278,7 +322,7 @@ function initAuthSystem() {
       if (!fullName)       { showRegError("Full name is required."); return; }
       if (!corpName)       { showRegError("Corporation / Organisation name is required."); return; }
       if (userId.length < 4) { showRegError("User ID must be at least 4 characters."); return; }
-      if (password.length < 6) { showRegError("Password must be at least 6 characters."); return; }
+      if (password.length < 12) { showRegError("Password must be at least 12 characters."); return; }
       if (password !== confirmPwd) { showRegError("Passwords do not match."); return; }
 
       // Loading state
@@ -398,8 +442,8 @@ function updateStaffBadgeUI(user) {
   const staffRole = document.getElementById("staffRole");
   const staffAvatar = document.getElementById("staffAvatar");
 
-  if (staffName) staffName.textContent = user.name || "Sri B. V. Ashwath, IAS";
-  if (staffRole) staffRole.textContent = `${user.designation || 'Staff'} (${user.badge_id || 'TMP-COMM-001'})`;
+  if (staffName) staffName.textContent = user.name || "Staff Member";
+  if (staffRole) staffRole.textContent = `${user.designation || 'Staff'} (${user.badge_id || 'Staff'})`;
   if (staffAvatar) staffAvatar.textContent = user.avatar || "🏛️";
 }
 
@@ -417,9 +461,13 @@ function initTabs() {
     "tab-audit-logs"
   ];
 
-  tabs.forEach(tab => {
-    tab.addEventListener("click", () => {
+  function activateTab(tab) {
       tabs.forEach(t => t.classList.remove("active"));
+      tabs.forEach(t => {
+        const selected = t === tab;
+        t.setAttribute("aria-selected", String(selected));
+        t.tabIndex = selected ? 0 : -1;
+      });
       tab.classList.add("active");
 
       const targetId = tab.getAttribute("data-tab");
@@ -443,6 +491,21 @@ function initTabs() {
       } else if (targetId === "tab-audit-logs" && window.loadCSVLogs) {
         window.loadCSVLogs();
       }
+  }
+
+  tabs.forEach((tab, index) => {
+    tab.addEventListener("click", () => activateTab(tab));
+    tab.addEventListener("keydown", event => {
+      let nextIndex = index;
+      if (event.key === "ArrowRight") nextIndex = (index + 1) % tabs.length;
+      else if (event.key === "ArrowLeft") nextIndex = (index - 1 + tabs.length) % tabs.length;
+      else if (event.key === "Home") nextIndex = 0;
+      else if (event.key === "End") nextIndex = tabs.length - 1;
+      else return;
+
+      event.preventDefault();
+      tabs[nextIndex].focus();
+      activateTab(tabs[nextIndex]);
     });
   });
 }
@@ -455,6 +518,7 @@ function initAudioToggle() {
       cityState.audioEnabled = !cityState.audioEnabled;
       icon.textContent = cityState.audioEnabled ? "🔊" : "🔇";
       btn.style.opacity = cityState.audioEnabled ? "1" : "0.55";
+      btn.setAttribute("aria-pressed", String(cityState.audioEnabled));
       if (cityState.audioEnabled) sfx.playBreachAlert();
     });
   }
@@ -465,18 +529,21 @@ function initReportExport() {
   if (btn) {
     btn.addEventListener("click", () => {
       const timeStr = new Date().toLocaleString();
-      const staffName = cityState.authenticatedUser?.name || "Sri B. V. Ashwath, IAS (Commissioner, TMP)";
+      const staffName = escapeHtml(cityState.authenticatedUser?.name || "Guest");
       const printWindow = window.open("", "_blank");
+      if (!printWindow) {
+        alert("Allow pop-ups to export the prototype report.");
+        return;
+      }
       printWindow.document.write(`
         <html>
         <head>
-          <title>TMP Executive SWM Commission Report - Tumakuru City</title>
+          <title>Smart Waste Management Prototype Report</title>
           <style>
             body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; padding: 40px; color: #111; line-height: 1.6; }
             h1 { font-size: 22px; border-bottom: 2px solid #000; padding-bottom: 8px; margin-bottom: 4px; }
-            .kannada-header { font-size: 16px; color: #1e3a8a; font-weight: bold; margin-bottom: 8px; }
             .header-meta { font-size: 13px; color: #555; margin-bottom: 25px; }
-            .score-box { background: #f0fdf4; border: 1px solid #86efac; padding: 15px; border-radius: 8px; margin-bottom: 25px; }
+            .notice { background: #eff6ff; border: 1px solid #93c5fd; padding: 15px; border-radius: 8px; margin-bottom: 25px; }
             table { width: 100%; border-collapse: collapse; margin-top: 20px; font-size: 13px; }
             th, td { border: 1px solid #ddd; padding: 10px; text-align: left; }
             th { background: #f8fafc; font-weight: bold; }
@@ -486,16 +553,14 @@ function initReportExport() {
           </style>
         </head>
         <body>
-          <div class="kannada-header">ತುಮಕೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ &bull; ಸ್ಮಾರ್ಟ್ ಸಿಟಿ ಘನತ್ಯಾಜ್ಯ ನಿರ್ವಹಣಾ ವರದಿ</div>
-          <h1>Tumakuru City Corporation (TMP) &bull; Smart Waste Commission Report</h1>
-          <div class="header-meta">Generated on: ${timeStr} &bull; Authorized Officer: ${staffName} &bull; Tumakuru, Karnataka</div>
+          <h1>Smart Waste Management Prototype Report</h1>
+          <div class="header-meta">Generated: ${escapeHtml(timeStr)} &bull; User: ${staffName}</div>
           
-          <div class="score-box">
-            <h3 style="margin: 0 0 5px 0; color: #166534;">🏆 Swachh Tumakuru Rating: 97.2% (Grade A+ Swachh Platinum City)</h3>
-            <p style="margin: 0; font-size: 13px;">Daily Collected: 62.4 Tons &bull; Recycling Efficiency: 78.5% &bull; Active EV Fleets: 4/4 Units</p>
+          <div class="notice">
+            <strong>Prototype data:</strong> Values come from the configured API and may be simulated. This is not an official municipal record, and physical hardware operation has not been verified.
           </div>
 
-          <h3>Tumakuru Smart Bin Hubs Telemetry Summary</h3>
+          <h3>Site reading summary</h3>
           <table>
             <thead>
               <tr>
@@ -508,28 +573,31 @@ function initReportExport() {
               </tr>
             </thead>
             <tbody>
-              ${Object.keys(cityState.sitesDirectory).map(id => {
+              ${Object.keys(cityState.sitesDirectory).length ? Object.keys(cityState.sitesDirectory).map(id => {
                 const s = cityState.sitesDirectory[id];
                 const r = cityState.readings[id] || {};
-                const org = r.organic?.fill_percent || 0;
-                const dry = r.dry?.fill_percent || 0;
-                const max = Math.max(org, dry);
+                const org = getFillValue(r.organic);
+                const dry = getFillValue(r.dry);
+                const fills = [org, dry].filter(fill => fill !== null);
+                const max = fills.length ? Math.max(...fills) : null;
+                const orgDistance = Number.isFinite(r.organic?.distance_cm) ? `${r.organic.distance_cm} cm` : "—";
+                const dryDistance = Number.isFinite(r.dry?.distance_cm) ? `${r.dry.distance_cm} cm` : "—";
                 return `
                   <tr>
-                    <td><strong>${id}</strong> - ${s.name} (${s.kannada_name || ''})</td>
-                    <td>${s.ward}</td>
-                    <td>${org}% (${r.organic?.distance_cm || 0}cm)</td>
-                    <td>${dry}% (${r.dry?.distance_cm || 0}cm)</td>
-                    <td><strong>${max}%</strong></td>
-                    <td class="${max >= 80 ? 'badge-crit' : 'badge-norm'}">${max >= 80 ? 'CRITICAL (BREACH)' : (max >= 60 ? 'WARNING' : 'NORMAL')}</td>
+                    <td><strong>${escapeHtml(id)}</strong> - ${escapeHtml(s.name)} (${escapeHtml(s.kannada_name || '')})</td>
+                    <td>${escapeHtml(s.ward || "—")}</td>
+                    <td>${org === null ? "—" : `${org}%`} (${orgDistance})</td>
+                    <td>${dry === null ? "—" : `${dry}%`} (${dryDistance})</td>
+                    <td><strong>${max === null ? "—" : `${max}%`}</strong></td>
+                    <td class="${max === null ? '' : (max >= cityState.threshold ? 'badge-crit' : 'badge-norm')}">${max === null ? 'NO READING' : (max >= cityState.threshold ? 'AT THRESHOLD' : 'BELOW THRESHOLD')}</td>
                   </tr>
                 `;
-              }).join("")}
+              }).join("") : '<tr><td colspan="6">No site data is available.</td></tr>'}
             </tbody>
           </table>
 
           <div style="margin-top: 40px; border-top: 1px solid #ccc; padding-top: 20px; font-size: 12px; color: #777;">
-            Official Government Record &bull; Tumakuru City Corporation (TMP), Karnataka &bull; Powered by SWMS IoT Core
+            Prototype dashboard output only; not an official municipal record or verified hardware report.
           </div>
           <br>
           <button onclick="window.print()" style="padding: 10px 20px; font-weight: bold; background: #2563eb; color: #fff; border: none; border-radius: 6px; cursor: pointer;">Print / Save as PDF</button>
@@ -545,42 +613,73 @@ function initReportExport() {
 // DATA FETCHING & SYNC
 // ---------------------------------------------------------------------------
 async function fetchCityOverview() {
+  if (!cityState.hasLoadedOverview) {
+    setDataStatus("Loading prototype API data…", "loading");
+  }
   try {
-    const resp = await fetch("/api/city/overview");
-    const data = await resp.json();
+    const [data, alertsData] = await Promise.all([
+      fetchJson("/api/city/overview"),
+      fetchJson("/api/alerts")
+    ]);
     cityState.sitesDirectory = data.sites_directory || {};
     cityState.readings = data.readings || {};
     cityState.fleet = data.fleet || [];
-    cityState.alerts = (await (await fetch("/api/alerts")).json()).history || [];
+    cityState.alerts = alertsData.history || [];
     
     updateHeaderStats(data);
+    if (cityState.map) renderMapMarkers();
     renderMapSidebar();
     renderAlertFeed();
     renderHardwareTab();
     renderFleetTab();
+    cityState.hasLoadedOverview = true;
+    setDataStatus("Prototype API data loaded. Readings may be simulated; hardware is not verified.", "ready");
   } catch (err) {
     console.error("Failed to load Tumakuru city overview:", err);
+    setDataStatus("Dashboard data could not be loaded. Check the API connection and retry.", "error");
+    renderMapSidebar();
+    renderAlertFeed();
+    renderHardwareTab();
+    renderFleetTab();
   }
 }
 
 function updateHeaderStats(data) {
-  const hdrTonnage = document.getElementById("hdrTonnage");
   const hdrActiveFleet = document.getElementById("hdrActiveFleet");
   const hdrCriticalCount = document.getElementById("hdrCriticalCount");
+  const hdrSiteCount = document.getElementById("hdrSiteCount");
   
   const kpiTotalBins = document.getElementById("kpiTotalBins");
   const kpiAvgFill = document.getElementById("kpiAvgFill");
   const kpiCriticalBins = document.getElementById("kpiCriticalBins");
-  const kpiCarbonOffset = document.getElementById("kpiCarbonOffset");
+  const kpiSitesReporting = document.getElementById("kpiSitesReporting");
+  const fills = Object.values(cityState.readings).flatMap(siteReadings =>
+    Object.values(siteReadings || {}).map(getFillValue).filter(value => value !== null)
+  );
+  const criticalCount = fills.filter(fill => fill >= cityState.threshold).length;
+  const sitesReporting = Object.values(cityState.readings).filter(siteReadings =>
+    Object.values(siteReadings || {}).some(reading => getFillValue(reading) !== null)
+  ).length;
+  const fleet = Array.isArray(data.fleet) ? data.fleet : [];
+  const activeFleetCount = fleet.filter(vehicle =>
+    ["EN_ROUTE", "COLLECTING", "ON_PATROL"].includes(vehicle.status)
+  ).length;
+  const averageFill = fills.length
+    ? (fills.reduce((total, fill) => total + fill, 0) / fills.length).toFixed(1)
+    : null;
 
-  if (hdrTonnage) hdrTonnage.textContent = `${data.daily_tonnage_collected || 62.4} T`;
-  if (hdrActiveFleet) hdrActiveFleet.textContent = `${data.active_fleet_count || 4} / ${data.total_fleet_count || 4} Units`;
-  if (hdrCriticalCount) hdrCriticalCount.textContent = `${data.critical_bins_count || 0} Bins`;
+  if (hdrSiteCount) hdrSiteCount.textContent = Object.keys(cityState.sitesDirectory).length || "—";
+  if (hdrActiveFleet) hdrActiveFleet.textContent = fleet.length ? `${activeFleetCount} / ${fleet.length}` : "—";
+  if (hdrCriticalCount) hdrCriticalCount.textContent = fills.length ? String(criticalCount) : "—";
+  if (kpiTotalBins) kpiTotalBins.textContent = fills.length ? `${fills.length} bins` : "—";
+  if (kpiAvgFill) kpiAvgFill.textContent = averageFill === null ? "—" : `${averageFill}%`;
+  if (kpiCriticalBins) kpiCriticalBins.textContent = fills.length ? String(criticalCount) : "—";
+  if (kpiSitesReporting) kpiSitesReporting.textContent = String(sitesReporting);
 
-  if (kpiTotalBins) kpiTotalBins.textContent = `${data.total_monitored_bins || 16} Bins`;
-  if (kpiAvgFill) kpiAvgFill.textContent = `${data.avg_city_fill_pct || 56.5}%`;
-  if (kpiCriticalBins) kpiCriticalBins.textContent = data.critical_bins_count || 0;
-  if (kpiCarbonOffset) kpiCarbonOffset.textContent = `${data.carbon_saved_today_kg || 589.4} kg`;
+  const siteCount = document.getElementById("mapSiteCount");
+  if (siteCount) siteCount.textContent = `${Object.keys(cityState.sitesDirectory).length} sites`;
+  const alertBadge = document.getElementById("hdrAlertBadge");
+  if (alertBadge) alertBadge.classList.toggle("has-alerts", criticalCount > 0);
 }
 
 // ---------------------------------------------------------------------------
@@ -658,42 +757,47 @@ function renderMapMarkers() {
   Object.keys(cityState.sitesDirectory).forEach(siteId => {
     const site = cityState.sitesDirectory[siteId];
     const r = cityState.readings[siteId] || {};
-    const orgFill = r.organic?.fill_percent || 0;
-    const dryFill = r.dry?.fill_percent || 0;
-    const maxFill = Math.max(orgFill, dryFill);
+    const orgFill = getFillValue(r.organic);
+    const dryFill = getFillValue(r.dry);
+    const availableFills = [orgFill, dryFill].filter(value => value !== null);
+    const maxFill = availableFills.length ? Math.max(...availableFills) : null;
 
-    let markerClass = "marker-normal";
+    let markerClass = "marker-unknown";
+    if (maxFill !== null && maxFill < 60) markerClass = "marker-normal";
     if (maxFill >= cityState.threshold) markerClass = "marker-critical";
     else if (maxFill >= 60) markerClass = "marker-warning";
 
     const customIcon = L.divIcon({
       className: 'custom-bin-div-icon',
-      html: `<div class="leaflet-bin-marker ${markerClass}">${maxFill}%</div>`,
+      html: `<div class="leaflet-bin-marker ${markerClass}">${maxFill === null ? "—" : `${maxFill}%`}</div>`,
       iconSize: [34, 34],
       iconAnchor: [17, 17]
     });
 
     const marker = L.marker([site.lat, site.lng], { icon: customIcon }).addTo(cityState.map);
 
+    const orgLabel = orgFill === null ? "—" : `${orgFill}%`;
+    const dryLabel = dryFill === null ? "—" : `${dryFill}%`;
     const popupHtml = `
       <div style="padding: 6px 4px; min-width: 230px;">
         <div style="font-size: 0.72rem; color: #94a3b8; text-transform: uppercase; font-weight: bold;">${site.ward}</div>
         <h4 style="margin: 3px 0 2px 0; font-size: 0.95rem; font-weight: 800; color: #fff;">${site.name}</h4>
         <div style="font-size: 0.75rem; color: #fbbf24; margin-bottom: 8px;">${site.kannada_name || ''}</div>
+        <p style="font-size: 0.72rem; color: #94a3b8;">Prototype reading; physical sensor status is unverified.</p>
         
         <div style="display: flex; gap: 8px; margin-bottom: 10px;">
           <div style="flex: 1; background: rgba(16,185,129,0.15); padding: 5px 8px; border-radius: 6px; border: 1px solid rgba(16,185,129,0.3);">
             <div style="font-size: 0.65rem; color: #6ee7b7;">ORGANIC</div>
-            <div style="font-size: 1.1rem; font-weight: 800; color: #fff;">${orgFill}%</div>
+            <div style="font-size: 1.1rem; font-weight: 800; color: #fff;">${orgLabel}</div>
           </div>
           <div style="flex: 1; background: rgba(6,182,212,0.15); padding: 5px 8px; border-radius: 6px; border: 1px solid rgba(6,182,212,0.3);">
             <div style="font-size: 0.65rem; color: #67e8f9;">DRY WASTE</div>
-            <div style="font-size: 1.1rem; font-weight: 800; color: #fff;">${dryFill}%</div>
+            <div style="font-size: 1.1rem; font-weight: 800; color: #fff;">${dryLabel}</div>
           </div>
         </div>
 
         <button onclick="dispatchTruckToSite('${siteId}')" style="width: 100%; padding: 6px; background: linear-gradient(135deg, #2563eb, #3b82f6); border: none; border-radius: 6px; color: #fff; font-weight: bold; font-size: 0.78rem; cursor: pointer; margin-bottom: 5px;">
-          🚛 Dispatch Tumakuru EV Truck
+          🚛 Dispatch prototype vehicle
         </button>
         <button onclick="inspectSiteInHardware('${siteId}')" style="width: 100%; padding: 5px; background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.15); border-radius: 6px; color: #cbd5e1; font-size: 0.72rem; cursor: pointer;">
           🛰️ Deep Inspect Sensors
@@ -721,9 +825,8 @@ function renderMapMarkers() {
     tMarker.bindPopup(`
       <div style="padding: 4px;">
         <h4 style="color: #60a5fa; font-size: 0.9rem; margin-bottom: 4px;">${truck.id} &bull; ${truck.vehicle_num}</h4>
-        <p style="font-size: 0.75rem; color: #ccc; margin: 0 0 4px 0;"><strong>Driver:</strong> ${truck.driver} (${truck.phone})</p>
-        <p style="font-size: 0.75rem; color: #ccc; margin: 0 0 4px 0;"><strong>Target:</strong> ${truck.current_target}</p>
-        <p style="font-size: 0.75rem; color: #34d399; margin: 0;"><strong>Capacity:</strong> ${truck.capacity_filled_pct}% Filled | EV Battery: ${truck.battery_pct}%</p>
+        <p style="font-size: 0.75rem; color: #ccc; margin: 0 0 4px 0;"><strong>Modelled target:</strong> ${truck.current_target || "None"}</p>
+        <p style="font-size: 0.75rem; color: #94a3b8; margin: 0;">Prototype position; live GPS is not connected.</p>
       </div>
     `);
     cityState.truckMarkers[truck.id] = tMarker;
@@ -735,45 +838,66 @@ function renderMapSidebar() {
   if (!container) return;
   container.innerHTML = "";
 
-  Object.keys(cityState.sitesDirectory).forEach(siteId => {
+  const siteIds = Object.keys(cityState.sitesDirectory);
+  if (!siteIds.length) {
+    container.innerHTML = '<p class="empty-state">No site readings are available.</p>';
+    return;
+  }
+
+  siteIds.forEach(siteId => {
     const site = cityState.sitesDirectory[siteId];
     const r = cityState.readings[siteId] || {};
-    const orgFill = r.organic?.fill_percent || 0;
-    const dryFill = r.dry?.fill_percent || 0;
-    const maxFill = Math.max(orgFill, dryFill);
+    const orgFill = getFillValue(r.organic);
+    const dryFill = getFillValue(r.dry);
+    const availableFills = [orgFill, dryFill].filter(value => value !== null);
+    const maxFill = availableFills.length ? Math.max(...availableFills) : null;
+    const maxLabel = maxFill === null ? "No reading" : `${maxFill}%`;
+    const statusClass = maxFill === null
+      ? "unknown"
+      : (maxFill >= cityState.threshold ? "fail" : (maxFill >= 60 ? "warning" : "pass"));
+    const orgLabel = orgFill === null ? "No reading" : `${orgFill}%`;
+    const dryLabel = dryFill === null ? "No reading" : `${dryFill}%`;
 
     const card = document.createElement("div");
     card.className = `site-item-card ${maxFill >= cityState.threshold ? 'active' : ''}`;
+    card.setAttribute("role", "button");
+    card.tabIndex = 0;
+    card.setAttribute("aria-label", `Locate ${site.name} on the map`);
     card.innerHTML = `
       <div class="site-item-header">
         <div>
           <div class="site-name-title">${site.name}</div>
           <div class="site-ward-tag">${site.ward} &bull; <span style="color: #fde68a;">${site.kannada_name || ''}</span></div>
         </div>
-        <span class="status-tag ${maxFill >= cityState.threshold ? 'fail' : (maxFill >= 60 ? 'warning' : 'pass')}" style="font-size: 0.7rem;">
-          ${maxFill}%
-        </span>
+        <span class="status-tag ${statusClass}" style="font-size: 0.7rem;">${maxLabel}</span>
       </div>
       <div class="mini-fill-bars">
         <div class="mini-bar-wrap">
-          <div class="mini-bar-label"><span>Organic</span><span>${orgFill}%</span></div>
+          <div class="mini-bar-label"><span>Organic</span><span>${orgLabel}</span></div>
           <div class="mini-bar-track">
-            <div class="mini-bar-fill" style="width: ${orgFill}%; background: #10b981;"></div>
+            <div class="mini-bar-fill" style="width: ${orgFill ?? 0}%; background: #10b981;"></div>
           </div>
         </div>
         <div class="mini-bar-wrap">
-          <div class="mini-bar-label"><span>Dry</span><span>${dryFill}%</span></div>
+          <div class="mini-bar-label"><span>Dry</span><span>${dryLabel}</span></div>
           <div class="mini-bar-track">
-            <div class="mini-bar-fill" style="width: ${dryFill}%; background: #06b6d4;"></div>
+            <div class="mini-bar-fill" style="width: ${dryFill ?? 0}%; background: #06b6d4;"></div>
           </div>
         </div>
       </div>
     `;
 
-    card.addEventListener("click", () => {
+    const locateSite = () => {
       if (cityState.map && cityState.markers[siteId]) {
         cityState.map.flyTo([site.lat, site.lng], 15, { duration: 1.2 });
         cityState.markers[siteId].openPopup();
+      }
+    };
+    card.addEventListener("click", locateSite);
+    card.addEventListener("keydown", event => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        locateSite();
       }
     });
 
@@ -784,35 +908,35 @@ function renderMapSidebar() {
 // Global actions exposed to popup buttons
 window.dispatchTruckToSite = async function(siteId) {
   try {
-    const availableTruck = cityState.fleet.find(t => t.status !== "COLLECTING") || cityState.fleet[0];
-    const resp = await fetch("/api/fleet/dispatch", {
+    const availableTruck = cityState.fleet.find(t =>
+      ["IDLE", "AVAILABLE", "RETURNING", "ON_PATROL"].includes(t.status)
+    );
+    if (!availableTruck) {
+      alert("No prototype vehicles are currently available for dispatch.");
+      return false;
+    }
+    const res = await fetchJson("/api/fleet/dispatch", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: authHeaders({ "Content-Type": "application/json" }),
       body: JSON.stringify({
         truck_id: availableTruck.id,
         target_site_id: siteId
       })
     });
-    const res = await resp.json();
-    alert(`🚀 TMP Dispatch Order Confirmed!\n${availableTruck.id} (${availableTruck.driver}) deployed to ${cityState.sitesDirectory[siteId].name}.\nEstimated Arrival: ${res.eta_minutes} mins.`);
+    alert(`Prototype dispatch accepted.\n${availableTruck.id} assigned to ${cityState.sitesDirectory[siteId]?.name || siteId}.\nEstimated arrival: ${res.eta_minutes ?? "—"} minutes.`);
     await fetchCityOverview();
+    return true;
   } catch (e) {
     console.error("Dispatch error:", e);
+    alert(`Dispatch failed: ${e.message}`);
+    return false;
   }
 };
 
 window.inspectSiteInHardware = function(siteId) {
   cityState.currentInspectedSite = siteId;
-  const tabs = document.querySelectorAll(".nav-tab-link");
-  tabs.forEach(t => t.classList.remove("active"));
   const hwTabBtn = document.querySelector('[data-tab="tab-hardware"]');
-  if (hwTabBtn) hwTabBtn.classList.add("active");
-
-  const tabContents = ["tab-gis-map", "tab-analytics", "tab-hardware", "tab-fleet", "tab-qa-matrix", "tab-audit-logs"];
-  tabContents.forEach(id => {
-    const el = document.getElementById(id);
-    if (el) el.style.display = (id === "tab-hardware") ? "block" : "none";
-  });
+  if (hwTabBtn) hwTabBtn.click();
 
   const select = document.getElementById("hardwareSiteSelect");
   if (select) select.value = siteId;
@@ -821,30 +945,33 @@ window.inspectSiteInHardware = function(siteId) {
 
 window.dispatchZonalFleet = function(zoneKey) {
   const criticalSiteInZone = Object.keys(cityState.sitesDirectory).find(id => {
-    return cityState.sitesDirectory[id].zone === zoneKey;
+    if (cityState.sitesDirectory[id].zone !== zoneKey) return false;
+    const readings = cityState.readings[id] || {};
+    return [getFillValue(readings.organic), getFillValue(readings.dry)]
+      .some(fill => fill !== null && fill >= cityState.threshold);
   });
   if (criticalSiteInZone) {
     window.dispatchTruckToSite(criticalSiteInZone);
   } else {
-    alert("All smart bin hubs in this Tumakuru zone are currently within normal capacity limits.");
+    alert("No critical site is present in this prototype zone's current readings.");
   }
 };
 
-function optimizeFleetRoutes() {
+async function optimizeFleetRoutes() {
   const criticalSites = Object.keys(cityState.sitesDirectory).filter(id => {
     const r = cityState.readings[id] || {};
-    return (r.organic?.fill_percent >= 80 || r.dry?.fill_percent >= 80);
+    return [getFillValue(r.organic), getFillValue(r.dry)]
+      .some(fill => fill !== null && fill >= cityState.threshold);
   });
 
   if (criticalSites.length === 0) {
-    alert("✅ AI Fleet Route Optimizer: Zero critical breaches across Tumakuru City. All trucks in patrol mode.");
+    alert("No critical sites are present in the currently loaded prototype readings.");
     return;
   }
 
-  criticalSites.forEach((siteId, idx) => {
-    const truck = cityState.fleet[idx % cityState.fleet.length];
-    window.dispatchTruckToSite(siteId);
-  });
+  for (const siteId of criticalSites) {
+    if (!await window.dispatchTruckToSite(siteId)) break;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -857,37 +984,33 @@ function renderAlertFeed() {
 
   if (cityState.alerts.length === 0) {
     container.innerHTML = `
-      <div style="text-align: center; color: var(--text-muted); padding: 1.5rem;">
-        No active critical threshold breach alerts in Tumakuru. All bins within safe operating limits.
-      </div>
+      <p class="empty-state">No alert records are available.</p>
     `;
     return;
   }
 
   cityState.alerts.slice(0, 8).forEach(alert => {
     const isAck = alert.status === "ACKNOWLEDGED";
+    const alertTime = new Date(alert.timestamp);
+    const timeLabel = Number.isNaN(alertTime.getTime()) ? "Time unavailable" : alertTime.toLocaleTimeString();
     const row = document.createElement("div");
     row.className = `alert-row ${isAck ? 'acknowledged' : ''}`;
     row.innerHTML = `
       <div>
         <div style="display: flex; align-items: center; gap: 0.6rem; margin-bottom: 0.2rem;">
-          <span style="font-weight: 800; color: ${isAck ? '#fff' : '#fca5a5'}; font-size: 0.95rem;">${alert.subject || 'Threshold Breach'}</span>
-          <span style="font-size: 0.7rem; font-family: var(--font-mono); color: var(--text-muted);">${new Date(alert.timestamp).toLocaleTimeString()}</span>
+          <span style="font-weight: 800; color: ${isAck ? '#fff' : '#fca5a5'}; font-size: 0.95rem;">${escapeHtml(alert.subject || 'Threshold breach')}</span>
+          <span style="font-size: 0.7rem; font-family: var(--font-mono); color: var(--text-muted);">${escapeHtml(timeLabel)}</span>
         </div>
-        <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 0.4rem 0;">${alert.message}</p>
+        <p style="font-size: 0.82rem; color: var(--text-secondary); margin: 0 0 0.4rem 0;">${escapeHtml(alert.message || "")}</p>
         <div style="display: flex; gap: 0.5rem; font-size: 0.72rem; color: var(--text-muted);">
-          <span>📍 ${alert.site_name || alert.site_id}</span>
+          <span>📍 ${escapeHtml(alert.site_name || alert.site_id || "Site not reported")}</span>
           <span>&bull;</span>
-          <span>📦 ${alert.bin_type?.toUpperCase()} (${alert.fill_percent}%)</span>
-          <span>&bull;</span>
-          <span style="color: #34d399;">TMP SMS Dispatch ✓</span>
-          <span>&bull;</span>
-          <span style="color: #34d399;">Official Email ✓</span>
+          <span>📦 ${escapeHtml(alert.bin_type?.toUpperCase() || "Bin not reported")} (${Number.isFinite(alert.fill_percent) ? `${alert.fill_percent}%` : "—"})</span>
         </div>
       </div>
       <div>
         ${isAck ? `
-          <span style="font-size: 0.8rem; color: var(--text-muted); font-weight: 700;">✓ Dispatched</span>
+          <span style="font-size: 0.8rem; color: var(--text-muted); font-weight: 700;">✓ Acknowledged</span>
         ` : `
           <button class="btn btn-primary" onclick="window.dispatchTruckToSite('${alert.site_id}')" style="padding: 0.45rem 0.9rem; font-size: 0.8rem;">
             🚛 Dispatch TMP Truck
@@ -904,14 +1027,8 @@ function renderAlertFeed() {
 // ---------------------------------------------------------------------------
 function renderHardwareTab() {
   const siteId = cityState.currentInspectedSite;
-  const site = cityState.sitesDirectory[siteId] || { name: "KSRTC Central Bus Stand Hub", ward: "Ward 08", address: "B.H. Road, Tumakuru" };
-  const r = cityState.readings[siteId] || {
-    organic: { fill_percent: 48, distance_cm: 26.0, alert_triggered: false },
-    dry: { fill_percent: 88, distance_cm: 6.0, alert_triggered: true }
-  };
-
-  const org = r.organic || { fill_percent: 0, distance_cm: 50.0 };
-  const dry = r.dry || { fill_percent: 0, distance_cm: 50.0 };
+  const site = cityState.sitesDirectory[siteId];
+  const readings = cityState.readings[siteId] || {};
 
   // Update Metadata Banner
   const hwHubName = document.getElementById("hwHubName");
@@ -921,62 +1038,49 @@ function renderHardwareTab() {
   const hwTempC = document.getElementById("hwTempC");
   const hwOdor = document.getElementById("hwOdor");
 
-  if (hwHubName) hwHubName.innerHTML = `${site.name} <span style="font-size: 0.85rem; color: #fde68a;">(${site.kannada_name || ''})</span>`;
-  if (hwWardName) hwWardName.textContent = `${site.ward} &bull; ${site.zone || 'Central Zone'}`;
-  if (hwAddress) hwAddress.textContent = site.address || "Tumakuru Smart City Hub";
-  if (hwBatteryMv) hwBatteryMv.textContent = `${site.battery_mv || 4180} mV`;
-  if (hwTempC) hwTempC.textContent = `${site.temperature_c || 27.5} °C`;
-  if (hwOdor) hwOdor.textContent = site.odor_index || "Moderate";
+  if (hwHubName) hwHubName.textContent = site?.name || "Site data unavailable";
+  if (hwWardName) hwWardName.textContent = site ? `${site.ward || "Ward not reported"} • ${site.zone || "Zone not reported"}` : "No site data";
+  if (hwAddress) hwAddress.textContent = site?.address || "Address not provided by the API";
+  if (hwBatteryMv) hwBatteryMv.textContent = site?.battery_mv == null ? "Not reported" : `${site.battery_mv} mV`;
+  if (hwTempC) hwTempC.textContent = site?.temperature_c == null ? "Not reported" : `${site.temperature_c} °C`;
+  if (hwOdor) hwOdor.textContent = site?.odor_index || "Not reported";
 
-  // Organic Bin
-  const hwVisualOrg = document.getElementById("hwVisualOrg");
-  const hwTxtFillOrg = document.getElementById("hwTxtFillOrg");
-  const hwTxtDistOrg = document.getElementById("hwTxtDistOrg");
-  const hwPillOrg = document.getElementById("hwPillOrg");
-  const hwCardOrg = document.getElementById("hwCardOrg");
-  const hwSliderOrg = document.getElementById("hwSliderOrg");
-  const hwSliderValOrg = document.getElementById("hwSliderValOrg");
+  renderBinCard("organic", readings.organic);
+  renderBinCard("dry", readings.dry);
+}
 
-  if (hwVisualOrg) hwVisualOrg.style.height = `${org.fill_percent}%`;
-  if (hwTxtFillOrg) hwTxtFillOrg.innerHTML = `<span>${org.fill_percent}</span><span class="metric-unit">%</span>`;
-  if (hwTxtDistOrg) hwTxtDistOrg.innerHTML = `<span>${org.distance_cm.toFixed(1)}</span><span class="metric-unit">cm</span>`;
-  if (hwSliderOrg) hwSliderOrg.value = org.fill_percent;
-  if (hwSliderValOrg) hwSliderValOrg.textContent = `${org.fill_percent}%`;
+function renderBinCard(binType, reading) {
+  const suffix = binType === "organic" ? "Org" : "Dry";
+  const fill = getFillValue(reading);
+  const distance = typeof reading?.distance_cm === "number" && Number.isFinite(reading.distance_cm)
+    ? reading.distance_cm
+    : null;
+  const critical = fill !== null && fill >= cityState.threshold;
+  const visual = document.getElementById(`hwVisual${suffix}`);
+  const fillText = document.getElementById(`hwTxtFill${suffix}`);
+  const distanceText = document.getElementById(`hwTxtDist${suffix}`);
+  const pill = document.getElementById(`hwPill${suffix}`);
+  const card = document.getElementById(`hwCard${suffix}`);
+  const slider = document.getElementById(`hwSlider${suffix}`);
+  const sliderValue = document.getElementById(`hwSliderVal${suffix}`);
 
-  if (org.fill_percent >= cityState.threshold) {
-    if (hwPillOrg) { hwPillOrg.className = "bin-state-pill critical"; hwPillOrg.textContent = "CRITICAL (>=80%)"; }
-    if (hwCardOrg) hwCardOrg.classList.add("critical");
-    if (hwVisualOrg) hwVisualOrg.classList.add("critical");
-  } else {
-    if (hwPillOrg) { hwPillOrg.className = "bin-state-pill normal"; hwPillOrg.textContent = "NORMAL"; }
-    if (hwCardOrg) hwCardOrg.classList.remove("critical");
-    if (hwVisualOrg) hwVisualOrg.classList.remove("critical");
+  if (visual) {
+    visual.style.height = `${fill ?? 0}%`;
+    visual.classList.toggle("critical", critical);
   }
-
-  // Dry Waste Bin
-  const hwVisualDry = document.getElementById("hwVisualDry");
-  const hwTxtFillDry = document.getElementById("hwTxtFillDry");
-  const hwTxtDistDry = document.getElementById("hwTxtDistDry");
-  const hwPillDry = document.getElementById("hwPillDry");
-  const hwCardDry = document.getElementById("hwCardDry");
-  const hwSliderDry = document.getElementById("hwSliderDry");
-  const hwSliderValDry = document.getElementById("hwSliderValDry");
-
-  if (hwVisualDry) hwVisualDry.style.height = `${dry.fill_percent}%`;
-  if (hwTxtFillDry) hwTxtFillDry.innerHTML = `<span>${dry.fill_percent}</span><span class="metric-unit">%</span>`;
-  if (hwTxtDistDry) hwTxtDistDry.innerHTML = `<span>${dry.distance_cm.toFixed(1)}</span><span class="metric-unit">cm</span>`;
-  if (hwSliderDry) hwSliderDry.value = dry.fill_percent;
-  if (hwSliderValDry) hwSliderValDry.textContent = `${dry.fill_percent}%`;
-
-  if (dry.fill_percent >= cityState.threshold) {
-    if (hwPillDry) { hwPillDry.className = "bin-state-pill critical"; hwPillDry.textContent = "CRITICAL (>=80%)"; }
-    if (hwCardDry) hwCardDry.classList.add("critical");
-    if (hwVisualDry) hwVisualDry.classList.add("critical");
-  } else {
-    if (hwPillDry) { hwPillDry.className = "bin-state-pill normal"; hwPillDry.textContent = "NORMAL"; }
-    if (hwCardDry) hwCardDry.classList.remove("critical");
-    if (hwVisualDry) hwVisualDry.classList.remove("critical");
+  if (fillText) fillText.innerHTML = fill === null
+    ? "—"
+    : `<span>${fill}</span><span class="metric-unit">%</span>`;
+  if (distanceText) distanceText.innerHTML = distance === null
+    ? "—"
+    : `<span>${distance.toFixed(1)}</span><span class="metric-unit">cm</span>`;
+  if (pill) {
+    pill.className = `bin-state-pill ${fill === null ? "unknown" : (critical ? "critical" : "normal")}`;
+    pill.textContent = fill === null ? "NO READING" : (critical ? "AT THRESHOLD" : "BELOW THRESHOLD");
   }
+  if (card) card.classList.toggle("critical", critical);
+  if (slider) slider.value = String(fill ?? 0);
+  if (sliderValue) sliderValue.textContent = `${slider?.value || 0}%`;
 }
 
 // ---------------------------------------------------------------------------
@@ -986,6 +1090,11 @@ function renderFleetTab() {
   const container = document.getElementById("fleetGridList");
   if (!container) return;
   container.innerHTML = "";
+
+  if (!cityState.fleet.length) {
+    container.innerHTML = '<p class="empty-state">No fleet entries are available from the API.</p>';
+    return;
+  }
 
   cityState.fleet.forEach(truck => {
     const card = document.createElement("div");
@@ -1003,28 +1112,27 @@ function renderFleetTab() {
 
       <div class="truck-metrics-row">
         <div class="truck-metric-box">
-          <div class="truck-metric-val">${truck.capacity_filled_pct}%</div>
-          <div class="truck-metric-lbl">Tank Capacity</div>
+          <div class="truck-metric-val">${truck.capacity_filled_pct ?? "—"}%</div>
+          <div class="truck-metric-lbl">Model capacity</div>
         </div>
         <div class="truck-metric-box">
-          <div class="truck-metric-val" style="color: #34d399;">${truck.battery_pct}%</div>
-          <div class="truck-metric-lbl">EV Battery</div>
+          <div class="truck-metric-val" style="color: #34d399;">${truck.battery_pct ?? "—"}%</div>
+          <div class="truck-metric-lbl">Model battery</div>
         </div>
         <div class="truck-metric-box">
-          <div class="truck-metric-val" style="color: #38bdf8;">${truck.speed_kmh} km/h</div>
-          <div class="truck-metric-lbl">Live Speed</div>
+          <div class="truck-metric-val" style="color: #38bdf8;">${truck.speed_kmh ?? "—"} km/h</div>
+          <div class="truck-metric-lbl">Reported speed</div>
         </div>
       </div>
 
       <div style="background: rgba(255,255,255,0.03); padding: 0.85rem; border-radius: 8px; border: 1px solid var(--border-subtle); font-size: 0.82rem;">
-        <div><strong>Assigned Target:</strong> ${truck.current_target}</div>
-        <div style="margin-top: 0.3rem;"><strong>Driver:</strong> ${truck.driver} (${truck.phone})</div>
-        <div style="margin-top: 0.3rem; color: #34d399;"><strong>Carbon Offset:</strong> ${truck.fuel_saved_co2_kg} kg CO₂ saved</div>
+        <div><strong>Assigned target:</strong> ${truck.current_target || "None"}</div>
+        <div style="margin-top: 0.3rem;"><strong>Operator:</strong> ${truck.driver || "Not reported"}</div>
       </div>
 
       <div style="display: flex; gap: 0.75rem;">
         <button class="btn btn-primary" onclick="dispatchZonalFleet('${truck.zone}')" style="flex: 1;">
-          ⚡ Optimize Next Hub
+          ⚡ Dispatch Next Critical Site
         </button>
       </div>
     `;
@@ -1037,7 +1145,6 @@ function renderFleetTab() {
 // ---------------------------------------------------------------------------
 function initAnalyticsCharts() {
   const hourlyCanvas = document.getElementById("chartHourlyCurve");
-  const pieCanvas = document.getElementById("chartSegregationPie");
 
   if (hourlyCanvas && !cityState.hourlyChart) {
     const ctx = hourlyCanvas.getContext("2d");
@@ -1047,7 +1154,7 @@ function initAnalyticsCharts() {
         labels: [],
         datasets: [
           {
-            label: "Organic Waste (Tons)",
+            label: "Organic (generated tons)",
             data: [],
             borderColor: "#10b981",
             backgroundColor: "rgba(16, 185, 129, 0.15)",
@@ -1055,7 +1162,7 @@ function initAnalyticsCharts() {
             tension: 0.4
           },
           {
-            label: "Dry Recyclables (Tons)",
+            label: "Dry waste (generated tons)",
             data: [],
             borderColor: "#06b6d4",
             backgroundColor: "rgba(6, 182, 212, 0.15)",
@@ -1078,43 +1185,31 @@ function initAnalyticsCharts() {
     });
   }
 
-  if (pieCanvas && !cityState.segregationChart) {
-    const ctx = pieCanvas.getContext("2d");
-    cityState.segregationChart = new Chart(ctx, {
-      type: "doughnut",
-      data: {
-        labels: ["Organic Bio-Waste", "Dry Recyclables (Plastic/Paper)", "Hazardous & E-Waste"],
-        datasets: [{
-          data: [58, 34, 8],
-          backgroundColor: ["#10b981", "#06b6d4", "#f59e0b"],
-          borderColor: "#060913",
-          borderWidth: 3
-        }]
-      },
-      options: {
-        responsive: true,
-        plugins: {
-          legend: { position: "bottom", labels: { color: "#cbd5e1" } }
-        }
-      }
-    });
-  }
-
   loadHourlyAnalyticsData();
 }
 
 async function loadHourlyAnalyticsData() {
+  const status = document.getElementById("hourlyChartStatus");
+  if (status) status.textContent = "Loading generated prototype series…";
   try {
-    const resp = await fetch("/api/analytics/hourly-trends");
-    const data = await resp.json();
+    const data = await fetchJson("/api/analytics/hourly-trends");
+    const labels = Array.isArray(data.labels) ? data.labels : [];
+    const organic = Array.isArray(data.organic_tons) ? data.organic_tons : [];
+    const dry = Array.isArray(data.dry_tons) ? data.dry_tons : [];
     if (cityState.hourlyChart) {
-      cityState.hourlyChart.data.labels = data.labels;
-      cityState.hourlyChart.data.datasets[0].data = data.organic_tons;
-      cityState.hourlyChart.data.datasets[1].data = data.dry_tons;
+      cityState.hourlyChart.data.labels = labels;
+      cityState.hourlyChart.data.datasets[0].data = organic;
+      cityState.hourlyChart.data.datasets[1].data = dry;
       cityState.hourlyChart.update();
+    }
+    if (status) {
+      status.textContent = labels.length
+        ? "Generated prototype series; not measured waste tonnage."
+        : "No hourly series is available.";
     }
   } catch (e) {
     console.error("Hourly analytics error:", e);
+    if (status) status.textContent = "Could not load the generated prototype series.";
   }
 }
 
@@ -1125,9 +1220,9 @@ function initWebSocket() {
   const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
   const wsUrl = `${protocol}//${window.location.host}/ws`;
 
-  setInterval(() => {
-    fetchCityOverview();
-  }, 3500);
+  if (!cityState.overviewInterval) {
+    cityState.overviewInterval = window.setInterval(fetchCityOverview, 3500);
+  }
 
   try {
     const ws = new WebSocket(wsUrl);
@@ -1140,6 +1235,8 @@ function initWebSocket() {
           cityState.readings = msg.readings || cityState.readings;
           cityState.fleet = msg.fleet || cityState.fleet;
           cityState.alerts = msg.alerts || cityState.alerts;
+          if (Number.isFinite(msg.threshold)) cityState.threshold = msg.threshold;
+          updateHeaderStats({ fleet: cityState.fleet });
           renderMapMarkers();
           renderMapSidebar();
           renderAlertFeed();
@@ -1148,6 +1245,7 @@ function initWebSocket() {
         } else if (msg.type === "TELEMETRY_UPDATE") {
           if (!cityState.readings[msg.site_id]) cityState.readings[msg.site_id] = {};
           cityState.readings[msg.site_id][msg.bin_type] = msg.reading;
+          updateHeaderStats({ fleet: cityState.fleet });
           renderMapMarkers();
           renderMapSidebar();
           if (msg.site_id === cityState.currentInspectedSite) renderHardwareTab();
@@ -1159,6 +1257,7 @@ function initWebSocket() {
         } else if (msg.type === "TRUCK_DISPATCHED") {
           const found = cityState.fleet.find(t => t.id === msg.truck.id);
           if (found) Object.assign(found, msg.truck);
+          updateHeaderStats({ fleet: cityState.fleet });
           renderFleetTab();
           renderMapMarkers();
         } else if (msg.type === "CITY_SURGE_EVENT") {
@@ -1171,6 +1270,7 @@ function initWebSocket() {
     };
 
     ws.onclose = () => {
+      setDataStatus("Realtime stream disconnected; API refresh will continue while it reconnects.", "loading");
       setTimeout(initWebSocket, 4000);
     };
   } catch (err) {

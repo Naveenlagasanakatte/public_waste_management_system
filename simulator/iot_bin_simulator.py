@@ -10,11 +10,15 @@ Purpose   : Emulates ESP32 MCU and dual HC-SR04 ultrasonic sensors.
 """
 
 import argparse
+import os
 import random
 import time
 from datetime import datetime
 from typing import Dict, List, Optional
 import requests
+from dotenv import load_dotenv
+
+load_dotenv(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), ".env"))
 
 
 class HCSR04SensorSimulator:
@@ -101,7 +105,7 @@ class IoTDeviceSimulator:
 
     def __init__(
         self,
-        site_id: str = "SITE_001",
+        site_id: str = "SITE_TUM_001",
         target_host: str = "http://127.0.0.1:8000",
         bin_height_cm: float = 50.0,
         threshold: int = 80,
@@ -109,6 +113,7 @@ class IoTDeviceSimulator:
     ):
         self.site_id = site_id
         self.target_host = target_host.rstrip("/")
+        self.api_token = os.getenv("IOT_API_TOKEN", "")
         self.threshold = threshold
         self.sleep_interval_sec = sleep_interval_sec
         self.organic_bin = SimulatedBin("organic", bin_height_cm=bin_height_cm, initial_fill_percent=35)
@@ -127,11 +132,12 @@ class IoTDeviceSimulator:
             "alert_triggered": reading["alert_triggered"],
             "device_status": "online",
         }
+        headers = {"Authorization": f"Bearer {self.api_token}"} if self.api_token else {}
         try:
-            resp = requests.put(url, json=payload, timeout=5)
+            resp = requests.put(url, json=payload, headers=headers, timeout=5)
             return resp.status_code in (200, 201, 204)
-        except Exception as e:
-            print(f"[SIMULATOR][ERROR] Cloud sync failed for {reading['bin_type']}: {e}")
+        except requests.RequestException:
+            print(f"[SIMULATOR][ERROR] Cloud sync failed for {reading['bin_type']}.")
             return False
 
     def cycle_once(self, simulate_growth: bool = True) -> List[Dict[str, any]]:
@@ -158,7 +164,7 @@ class IoTDeviceSimulator:
 
     def run(self):
         self.is_running = True
-        print(f"[SIMULATOR] Starting ESP32 telemetry simulator for {self.site_id} -> {self.target_host}")
+        print(f"[SIMULATOR] Starting telemetry simulator for {self.site_id}.")
         try:
             while self.is_running:
                 self.cycle_once(simulate_growth=True)
@@ -170,7 +176,7 @@ class IoTDeviceSimulator:
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="SWMS IoT Bin Hardware Simulator")
     parser.add_argument("--host", default="http://127.0.0.1:8000", help="Target API host")
-    parser.add_argument("--site", default="SITE_001", help="Site identifier")
+    parser.add_argument("--site", default="SITE_TUM_001", help="Site identifier")
     parser.add_argument("--interval", type=float, default=5.0, help="Cycle interval in seconds")
     args = parser.parse_args()
 

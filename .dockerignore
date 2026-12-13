@@ -1,0 +1,14 @@
+.git
+.env
+.env.*
+!.env.example
+.data
+__pycache__
+*.py[cod]
+.pytest_cache
+.coverage
+htmlcov
+venv
+.venv
+node_modules
+files.zip

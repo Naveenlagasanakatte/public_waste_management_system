@@ -55,19 +55,20 @@ An enterprise-grade, paid-tier Smart Waste Management Command Center and IoT Tel
 
 ---
 
-## 🔐 Municipal Staff Login Credentials
+## 🔐 Account and environment setup
 
-The system implements secure Role-Based Access Control (RBAC) with pre-configured Tumakuru Municipal Corporation accounts:
+There are no default staff accounts or published login credentials. Self-registration creates a regular `STAFF` account; elevated roles must be provisioned by an administrator using an Argon2 password hash in `STAFF_USERS_JSON`.
 
-| Role | Name | User ID / Login | Password | Scope / Permissions |
-|---|---|---|---|---|
-| **Municipal Commissioner** | Dr. B. R. Patil, IAS | `commissioner.tumkur` | `tumkur@swms2026` | Full City-Wide Override, Audit Logs & Route Approval |
-| **Zonal Officer (Central)** | S. Venkatesh (EE) | `officer.central` | `central@tumkur2026` | Zone 1 (Wards 01–15), Sensor Calibration & Fleet Control |
-| **Zonal Officer (Siddaganga)** | Manjunath Swamy (AEE)| `officer.siddaganga` | `mutt@tumkur2026` | Zone 2 (Wards 16–28), Religious & Heritage Zone Logs |
-| **Zonal Officer (SIT & Tech)** | Prof. K. Ramesh (AE) | `officer.sit` | `sit@tumkur2026` | Zone 3 (Wards 29–35), University & Smart Sensor Labs |
-| **Chief Field Inspector** | N. Somanna (SI) | `inspector.tumkur` | `staff@tumkur2026` | Field Emptying Confirmation & Physical Tagging |
+Create a private environment file and generate unique secrets locally:
 
-*Tip: Quick 1-click login chips are available directly on the login screen for instant testing.*
+```powershell
+Copy-Item .env.example .env
+python -c "import secrets; print(secrets.token_urlsafe(48))"
+```
+
+Set the generated random value as `JWT_SECRET_KEY` in `.env`, then generate a different random value for `IOT_API_TOKEN`. Keep `.env` private; do not commit it. The application rejects a missing or too-short JWT key. Browser CORS is disabled cross-origin by default; add only explicit trusted origins to `CORS_ORIGINS` when needed.
+
+Privileged staff records are configured as JSON containing user metadata, a supported role, and an Argon2 password hash—never a plaintext password. Newly registered accounts cannot grant themselves officer or administrator permissions. Existing registered accounts use a one-time legacy-hash upgrade when their password is successfully verified and `LEGACY_PASSWORD_SALT` is temporarily configured; otherwise those users must reset their passwords.
 
 ---
 
@@ -81,6 +82,8 @@ deploy.bat
 
 ### Option B: Docker Compose (Any Platform / Cloud)
 ```bash
+cp .env.example .env
+# Set JWT_SECRET_KEY and IOT_API_TOKEN to independently generated random values in .env.
 docker-compose up -d --build
 ```
 Access the dashboard at **`http://localhost:8000`**.
@@ -90,10 +93,12 @@ Access the dashboard at **`http://localhost:8000`**.
 # 1. Install dependencies
 pip install -r requirements.txt
 
-# 2. Run Alert Engine Unit Tests
+# 2. Create and configure .env as described above.
+
+# 3. Run Alert Engine Unit Tests
 pytest alert_engine/tests/test_alert_engine.py
 
-# 3. Launch the Server
+# 4. Launch the Server
 python run_system.py --host 0.0.0.0 --port 8000
 ```
 

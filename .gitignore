@@ -27,10 +27,12 @@ venv/
 env/
 ENV/
 .venv/
-.env
-
 # Secrets (keep .env.example, not actual .env)
+# Environment files and local application data
 .env
+.env.*
+!.env.example
+.data/
 *.secret
 
 # IDE

@@ -3,13 +3,13 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>ತುಮಕೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ &bull; Tumakuru City Corporation — Smart Waste Command Center</title>
-  
+  <title>Smart Waste Management — Prototype Dashboard</title>
+
   <!-- Premium Fonts -->
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600;700&family=Outfit:wght@400;500;600;700;800;900&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  
+
   <!-- Leaflet CSS for GIS Mapping -->
   <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin=""/>
   
@@ -19,19 +19,22 @@
 <body>
 
   <!-- ====================================================================
-       TUMAKURU MUNICIPAL AUTH PORTAL — LOGIN & SELF-SERVICE REGISTRATION
+       TUMAKURU MUNICIPAL AUTH PORTAL — LOGIN & SELF-SERVICE REGISTRATION (OPTIONAL MODAL)
        ==================================================================== -->
-  <div class="login-screen-overlay" id="staffLoginOverlay">
+  <div class="login-screen-overlay hidden" id="staffLoginOverlay">
     <div class="login-card-container" id="loginCardContainer">
+
+      <!-- Modal Close Button -->
+      <button type="button" class="login-modal-close" id="btnCloseLoginModal" aria-label="Close modal" title="Close & Continue as Guest">✕</button>
 
       <!-- Header -->
       <div class="login-header">
         <div class="login-gov-seal">
           <div class="login-gov-seal-inner">🏛️</div>
         </div>
-        <div style="font-size: 0.9rem; color: #fde68a; font-weight: 700; margin-bottom: 2px;">ತುಮಕೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ</div>
-        <h2 class="login-title">Smart Waste Command Portal</h2>
-        <p class="login-subtitle">Municipal Corporation &bull; Staff Access System</p>
+        <div style="font-size: 0.9rem; color: #fde68a; font-weight: 700; margin-bottom: 2px;">Tumakuru sample configuration</div>
+        <h2 class="login-title">Smart Waste Prototype Portal</h2>
+        <p class="login-subtitle">Prototype Staff Access</p>
       </div>
 
       <!-- Tab Switcher -->
@@ -46,14 +49,14 @@
           <div class="login-form-group">
             <label class="login-label" for="loginUserId">User ID / ಬಳಕೆದಾರರ ಗುರುತು</label>
             <div class="login-input-wrap">
-              <input type="text" id="loginUserId" class="login-input" placeholder="e.g. commissioner.tumkur" required autocomplete="username">
+              <input type="text" id="loginUserId" class="login-input" placeholder="Enter your staff user ID" required autocomplete="username">
             </div>
           </div>
           <div class="login-form-group">
             <label class="login-label" for="loginPassword">Password / ಪಾಸ್ವರ್ಡ್</label>
             <div class="login-input-wrap">
               <input type="password" id="loginPassword" class="login-input" placeholder="••••••••••••" required autocomplete="current-password">
-              <button type="button" class="btn-toggle-pwd" id="btnTogglePassword" title="Toggle password visibility">👁️</button>
+              <button type="button" class="btn-toggle-pwd" id="btnTogglePassword" aria-label="Show password" aria-pressed="false" title="Toggle password visibility">👁️</button>
             </div>
           </div>
           <div id="loginErrorMessage" class="auth-feedback-msg auth-feedback-error" style="display:none;"></div>
@@ -62,29 +65,12 @@
           </button>
         </form>
 
-        <!-- 1-Click Demo Accounts -->
-        <div class="demo-login-chips">
-          <div class="demo-chips-title">Or Select Quick Demo Staff Profile:</div>
-          <div class="demo-chips-grid">
-            <button type="button" class="demo-chip-btn" data-user="commissioner.tumkur" data-pwd="tumkur@swms2026">
-              <span>🏛️</span>
-              <div><div style="font-weight:700;">Commissioner (TMP)</div><div style="font-size:0.65rem;color:#93c5fd;">Sri B.V. Ashwath, IAS</div></div>
-            </button>
-            <button type="button" class="demo-chip-btn" data-user="officer.central" data-pwd="central@tumkur2026">
-              <span>👨‍💼</span>
-              <div><div style="font-weight:700;">Zonal Officer</div><div style="font-size:0.65rem;color:#93c5fd;">Central &amp; Mandipet</div></div>
-            </button>
-            <button type="button" class="demo-chip-btn" data-user="officer.siddaganga" data-pwd="mutt@tumkur2026">
-              <span>🙏</span>
-              <div><div style="font-weight:700;">Zonal Officer</div><div style="font-size:0.65rem;color:#93c5fd;">Sri Siddaganga Mutt</div></div>
-            </button>
-            <button type="button" class="demo-chip-btn" data-user="officer.sit" data-pwd="sit@tumkur2026">
-              <span>👩‍💼</span>
-              <div><div style="font-weight:700;">Zonal Officer</div><div style="font-size:0.65rem;color:#93c5fd;">SIT &amp; Tech Corridor</div></div>
-            </button>
-          </div>
-        </div>
         <p class="auth-switch-hint">New to the portal? <button type="button" class="auth-link-btn" onclick="switchAuthTab('register')">Create a Corporation Account →</button></p>
+        <div class="modal-guest-option">
+          <button type="button" class="btn-guest-dismiss" id="btnDismissLoginModal">
+            <span>👤</span> Continue Browsing as Public / Guest Access
+          </button>
+        </div>
       </div>
 
       <!-- ── REGISTER PANEL ── -->
@@ -108,15 +94,10 @@
             </div>
             <div class="login-form-group">
               <label class="login-label" for="regRole">Role</label>
-              <select id="regRole" class="login-input">
-                <option value="COMMISSIONER">Commissioner</option>
-                <option value="ZONAL_OFFICER">Zonal Officer</option>
-                <option value="SANITATION_INSPECTOR">Sanitation Inspector</option>
-                <option value="FIELD_OPERATOR">Field Operator</option>
-                <option value="DATA_ANALYST">Data Analyst</option>
-                <option value="ADMIN">Admin</option>
-                <option value="STAFF" selected>Staff</option>
+              <select id="regRole" class="login-input" disabled aria-describedby="roleProvisioningHint">
+                <option value="STAFF" selected>Staff (privileged roles require administrator provisioning)</option>
               </select>
+              <small id="roleProvisioningHint">Account registration does not grant administrator or officer permissions.</small>
             </div>
           </div>
           <div class="reg-grid-2">
@@ -131,10 +112,10 @@
           </div>
           <div class="reg-grid-2">
             <div class="login-form-group">
-              <label class="login-label" for="regPassword">Password * <span style="font-weight:400;font-size:0.7rem;">(min 6 chars)</span></label>
+              <label class="login-label" for="regPassword">Password * <span style="font-weight:400;font-size:0.7rem;">(min 12 chars)</span></label>
               <div class="login-input-wrap">
                 <input type="password" id="regPassword" class="login-input" placeholder="••••••••" required autocomplete="new-password">
-                <button type="button" class="btn-toggle-pwd" id="btnToggleRegPwd" title="Show password">👁️</button>
+                <button type="button" class="btn-toggle-pwd" id="btnToggleRegPwd" aria-label="Show password" aria-pressed="false" title="Show password">👁️</button>
               </div>
             </div>
             <div class="login-form-group">
@@ -149,6 +130,11 @@
           </button>
         </form>
         <p class="auth-switch-hint">Already have an account? <button type="button" class="auth-link-btn" onclick="switchAuthTab('login')">← Sign In</button></p>
+        <div class="modal-guest-option">
+          <button type="button" class="btn-guest-dismiss" id="btnDismissRegisterModal">
+            <span>👤</span> Continue Browsing as Public / Guest Access
+          </button>
+        </div>
       </div>
 
     </div>
@@ -156,7 +142,7 @@
 
 
     <!-- ====================================================================
-       AUTHENTICATED TUMAKURU COMMAND CENTER
+       AUTHENTICATED / PUBLIC TUMAKURU COMMAND CENTER
        ==================================================================== -->
   <div class="app-layout" id="mainAppLayout">
     
@@ -167,34 +153,34 @@
           <div class="gov-seal-inner">🏛️</div>
         </div>
         <div class="gov-titles">
-          <h1>ತುಮಕೂರು ಮಹಾನಗರ ಪಾಲಿಕೆ &bull; Tumakuru City Corporation</h1>
-          <p>Smart City Mission &bull; Smart Waste Operations Command Center (SWMS-2026)</p>
+          <h1>Tumakuru Smart Waste Management</h1>
+          <p>Prototype dashboard &bull; sample municipal configuration</p>
         </div>
       </div>
 
-      <!-- Real-time Municipal KPI Strip & Staff Profile -->
+      <!-- Real-time Municipal KPI Strip & Staff Profile / Login -->
       <div class="gov-stats-strip">
-        <div class="gov-stat-pill compliance-badge" title="Swachh City Compliance Score">
-          <span>🏆</span>
-          <span>Swachh Tumakuru: <strong class="val">97.2% (Grade A+)</strong></span>
+        <div class="gov-stat-pill prototype-data-pill" title="Dashboard data may be simulated; physical sensor operation is not verified.">
+          <span aria-hidden="true">🧪</span>
+          <span>Data mode: <strong class="val">Prototype / simulated</strong></span>
         </div>
 
         <div class="gov-stat-pill">
-          <span>⚖️</span>
-          <span>Tonnage: <strong class="val" id="hdrTonnage">62.4 T</strong></span>
+          <span aria-hidden="true">📍</span>
+          <span>Sites: <strong class="val" id="hdrSiteCount">—</strong></span>
         </div>
 
         <div class="gov-stat-pill">
-          <span>🚛</span>
-          <span>EV Fleet: <strong class="val" id="hdrActiveFleet">4 / 4 Units</strong></span>
+          <span aria-hidden="true">🚛</span>
+          <span>Fleet: <strong class="val" id="hdrActiveFleet">—</strong></span>
         </div>
 
         <div class="gov-stat-pill alert-badge-live" id="hdrAlertBadge">
-          <span>🚨</span>
-          <span>Breaches: <strong class="val" id="hdrCriticalCount">4 Bins</strong></span>
+          <span aria-hidden="true">⚠️</span>
+          <span>Critical bins: <strong class="val" id="hdrCriticalCount">—</strong></span>
         </div>
 
-        <button class="btn btn-outline" id="btnAudioToggle" title="Toggle Audible Siren for Breaches">
+        <button class="btn btn-outline" id="btnAudioToggle" aria-label="Toggle sound alerts" aria-pressed="true" title="Toggle sound alerts">
           <span id="audioIcon">🔊</span> Audio
         </button>
 
@@ -202,12 +188,17 @@
           <span>📄</span> Export Report
         </button>
 
-        <!-- Authenticated Staff Profile Pill -->
-        <div class="staff-profile-pill" id="staffProfilePill">
+        <!-- Staff / Regular User Login Button (Visible in top right corner for regular users) -->
+        <button class="btn btn-outline staff-login-trigger-btn" id="btnOpenStaffLogin" title="Municipal Staff & Corporation Sign In">
+          <span>🔑</span> Sign In
+        </button>
+
+        <!-- Authenticated Staff Profile Pill (Shown when signed in) -->
+        <div class="staff-profile-pill" id="staffProfilePill" style="display:none;">
           <div class="staff-avatar-circle" id="staffAvatar">🏛️</div>
           <div class="staff-meta-text">
-            <span class="staff-name" id="staffName">Sri B. V. Ashwath, IAS</span>
-            <span class="staff-role-sub" id="staffRole">Commissioner, TMP</span>
+            <span class="staff-name" id="staffName">Staff Member</span>
+            <span class="staff-role-sub" id="staffRole">Not signed in</span>
           </div>
           <button class="btn-logout" id="btnLogoutStaff" title="Sign out of Municipal Portal">Logout</button>
         </div>
@@ -215,36 +206,42 @@
     </header>
 
     <!-- Navigation Tab Bar -->
-    <nav class="main-nav-tabs">
-      <button class="nav-tab-link active" data-tab="tab-gis-map">
+    <div class="data-status-banner" role="status" aria-live="polite">
+      <span class="data-status-label">Prototype data</span>
+      <span id="dataStatusMessage">Loading dashboard data…</span>
+      <button class="btn btn-outline data-retry-button" id="btnRetryOverview" type="button" hidden>Retry</button>
+    </div>
+
+    <nav class="main-nav-tabs" role="tablist" aria-label="Dashboard sections">
+      <button class="nav-tab-link active" id="nav-tab-gis-map" role="tab" aria-selected="true" aria-controls="tab-gis-map" tabindex="0" data-tab="tab-gis-map">
         <span>🗺️</span> Tumakuru GIS Command Map
       </button>
-      <button class="nav-tab-link" data-tab="tab-analytics">
-        <span>📊</span> Executive Commission Analytics
+      <button class="nav-tab-link" id="nav-tab-analytics" role="tab" aria-selected="false" aria-controls="tab-analytics" tabindex="-1" data-tab="tab-analytics">
+        <span>📊</span> Prototype Analytics
       </button>
-      <button class="nav-tab-link" data-tab="tab-hardware">
+      <button class="nav-tab-link" id="nav-tab-hardware" role="tab" aria-selected="false" aria-controls="tab-hardware" tabindex="-1" data-tab="tab-hardware">
         <span>🛰️</span> Dual-Bin IoT Telemetry
       </button>
-      <button class="nav-tab-link" data-tab="tab-fleet">
-        <span>🚛</span> TMP Sanitation Fleet & Dispatch
+      <button class="nav-tab-link" id="nav-tab-fleet" role="tab" aria-selected="false" aria-controls="tab-fleet" tabindex="-1" data-tab="tab-fleet">
+        <span>🚛</span> Fleet Prototype
       </button>
-      <button class="nav-tab-link" data-tab="tab-qa-matrix">
+      <button class="nav-tab-link" id="nav-tab-qa-matrix" role="tab" aria-selected="false" aria-controls="tab-qa-matrix" tabindex="-1" data-tab="tab-qa-matrix">
         <span>🧪</span> 10-Point QA Acceptance Matrix
       </button>
-      <button class="nav-tab-link" data-tab="tab-audit-logs">
-        <span>📁</span> City Audit Logs (CSV)
+      <button class="nav-tab-link" id="nav-tab-audit-logs" role="tab" aria-selected="false" aria-controls="tab-audit-logs" tabindex="-1" data-tab="tab-audit-logs">
+        <span>📁</span> Prototype Audit Logs
       </button>
     </nav>
 
     <!-- TAB 1: TUMAKURU GIS GEOSPATIAL COMMAND MAP -->
-    <main class="city-content" id="tab-gis-map">
+    <main class="city-content" id="tab-gis-map" role="tabpanel" aria-labelledby="nav-tab-gis-map" tabindex="0">
       
       <!-- Top Action Bar -->
       <div class="section-action-bar">
         <div>
-          <h2 style="font-size: 1.4rem; font-weight: 800;">Tumakuru City Ward & Smart Bin Geospatial Map</h2>
+          <h2 style="font-size: 1.4rem; font-weight: 800;">Sample Site Map</h2>
           <p style="color: var(--text-secondary); font-size: 0.85rem;">
-            Real-time IoT telemetry across Central Mandipet, Sri Siddaganga Mutt, SIT Tech Campus, and Railway Junction Hubs.
+            Prototype API readings for sample Tumakuru sites. Values may be simulated; physical sensor deployment is not verified.
           </p>
         </div>
 
@@ -253,7 +250,7 @@
             <span>⚡</span> Simulate Festival Surge (Siddaganga Jathre / Market Rush)
           </button>
           <button class="btn btn-primary" id="btnOptimizeAllRoutes">
-            <span>🚀</span> AI Route Optimizer & Dispatch
+            <span>🚀</span> Dispatch Critical Sites
           </button>
         </div>
       </div>
@@ -265,9 +262,9 @@
             <span class="kpi-title-text">Tumakuru Monitored Bins</span>
             <div class="kpi-icon-square" style="background: rgba(59, 130, 246, 0.15); color: #3b82f6;">🗑️</div>
           </div>
-          <div class="kpi-big-number" id="kpiTotalBins">16 Bins</div>
+          <div class="kpi-big-number" id="kpiTotalBins">—</div>
           <div class="kpi-sub-badge" style="color: #60a5fa;">
-            <span>● 8 Dual-Sensor Hubs Online (TMP)</span>
+            <span>Bins reported by the current API</span>
           </div>
         </div>
 
@@ -276,9 +273,9 @@
             <span class="kpi-title-text">Avg City Fill Level</span>
             <div class="kpi-icon-square" style="background: rgba(16, 185, 129, 0.15); color: #10b981;">📊</div>
           </div>
-          <div class="kpi-big-number" id="kpiAvgFill">56.5%</div>
+          <div class="kpi-big-number" id="kpiAvgFill">—</div>
           <div class="kpi-sub-badge" style="color: #34d399;">
-            <span>↓ 5.8% Clearance improvement</span>
+            <span>Calculated from available readings</span>
           </div>
         </div>
 
@@ -287,20 +284,20 @@
             <span class="kpi-title-text">Critical Overflow Alerts</span>
             <div class="kpi-icon-square" style="background: rgba(239, 68, 68, 0.15); color: #ef4444;">⚠️</div>
           </div>
-          <div class="kpi-big-number" style="color: #f87171;" id="kpiCriticalBins">4</div>
+          <div class="kpi-big-number" style="color: #f87171;" id="kpiCriticalBins">—</div>
           <div class="kpi-sub-badge" style="color: #fca5a5;">
-            <span>Mandipet & KSRTC Stand Priority</span>
+            <span>Readings at or above the configured threshold</span>
           </div>
         </div>
 
         <div class="glass-panel exec-kpi-card" style="--card-accent: #06b6d4;">
           <div class="kpi-top-row">
-            <span class="kpi-title-text">Carbon Offset Saved</span>
-            <div class="kpi-icon-square" style="background: rgba(6, 182, 212, 0.15); color: #06b6d4;">🌱</div>
+            <span class="kpi-title-text">Sites Reporting Readings</span>
+            <div class="kpi-icon-square" style="background: rgba(6, 182, 212, 0.15); color: #06b6d4;">📡</div>
           </div>
-          <div class="kpi-big-number" id="kpiCarbonOffset">589.4 kg</div>
+          <div class="kpi-big-number" id="kpiSitesReporting">—</div>
           <div class="kpi-sub-badge" style="color: #67e8f9;">
-            <span>KA-06 EV Fleet Operations</span>
+            <span>Sites with at least one bin reading</span>
           </div>
         </div>
       </div>
@@ -314,7 +311,7 @@
           
           <!-- Map Style Layer Selector -->
           <div class="map-style-selector">
-            <span style="font-weight: 700; color: #93c5fd;">🗺️ Map Layer:</span>
+            <label for="mapBasemapSelect" style="font-weight: 700; color: #93c5fd;">🗺️ Map layer:</label>
             <select id="mapBasemapSelect">
               <option value="esri_dark">🌌 Esri Dark Canvas (High-Res &bull; Tumakuru)</option>
               <option value="osm_standard">🗺️ OpenStreetMap Standard</option>
@@ -327,7 +324,7 @@
             <div class="legend-item"><span class="legend-dot" style="background: #10b981;"></span> Normal (&lt; 60%)</div>
             <div class="legend-item"><span class="legend-dot" style="background: #f59e0b;"></span> Warning (60-79%)</div>
             <div class="legend-item"><span class="legend-dot" style="background: #ef4444;"></span> Critical (&ge; 80% Threshold)</div>
-            <div class="legend-item"><span class="legend-dot" style="background: #2563eb;"></span> 🚛 TMP EV Garbage Truck</div>
+            <div class="legend-item"><span class="legend-dot" style="background: #2563eb;"></span> 🚛 Modelled fleet vehicle</div>
           </div>
         </div>
 
@@ -338,26 +335,26 @@
               <h3 style="font-size: 1rem; font-weight: 800;">Tumakuru Smart Hubs</h3>
               <span style="font-size: 0.75rem; color: var(--text-muted);">Click to locate on Map & Inspect</span>
             </div>
-            <span class="gov-stat-pill" style="font-size: 0.7rem;">8 Hubs</span>
+            <span class="gov-stat-pill" style="font-size: 0.7rem;" id="mapSiteCount">— sites</span>
           </div>
 
-          <div class="map-site-list" id="mapSiteDirectoryList">
-            <!-- Dynamically populated from JS -->
+          <div class="map-site-list" id="mapSiteDirectoryList" aria-live="polite">
+            <p class="empty-state">Loading site readings…</p>
           </div>
         </div>
 
       </div>
 
-      <!-- Real-Time Municipal Alert Ticker -->
+      <!-- Prototype alert feed -->
       <div class="glass-panel" style="padding: 1.5rem;">
-        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem; gap: 1rem; flex-wrap: wrap;">
           <h3 style="font-size: 1.1rem; font-weight: 800; display: flex; align-items: center; gap: 0.5rem;">
-            <span>🔔</span> Live Tumakuru Municipal Alert & Fleet Dispatch Stream
+            <span aria-hidden="true">🔔</span> Prototype Alert Feed
           </h3>
-          <span style="font-size: 0.75rem; color: var(--text-muted);">De-duplicated via ESP32 Firmware State Machine &bull; SMS & SMTP Active</span>
+          <span style="font-size: 0.75rem; color: var(--text-muted);">Notification delivery is not verified by this dashboard</span>
         </div>
 
-        <div class="alert-feed-list" id="cityAlertStream">
+        <div class="alert-feed-list" id="cityAlertStream" aria-live="polite">
           <!-- Dynamic Alert Rows -->
         </div>
       </div>
@@ -365,13 +362,13 @@
     </main>
 
     <!-- TAB 2: EXECUTIVE COMMISSION ANALYTICS -->
-    <main class="city-content" id="tab-analytics" style="display: none;">
+    <main class="city-content" id="tab-analytics" role="tabpanel" aria-labelledby="nav-tab-analytics" tabindex="0" style="display: none;">
       
       <div class="section-action-bar">
         <div>
-          <h2 style="font-size: 1.4rem; font-weight: 800;">Tumakuru Waste Analytics & Segregation Intelligence</h2>
+          <h2 style="font-size: 1.4rem; font-weight: 800;">Prototype Waste Analytics</h2>
           <p style="color: var(--text-secondary); font-size: 0.85rem;">
-            24-hour diurnal waste curves, segregation breakdown, ward density heatmap, and landfill diversion rates.
+            The hourly series is generated by the prototype API. Verified tonnage and waste-composition feeds are not available.
           </p>
         </div>
         <button class="btn btn-outline" id="btnRefreshAnalytics">
@@ -384,13 +381,13 @@
         <div class="glass-panel chart-card">
           <div class="chart-header">
             <div>
-              <h3 style="font-size: 1.1rem; font-weight: 800;">24-Hour Tumakuru Waste Inflow Pattern (Tons/Hour)</h3>
-              <p style="font-size: 0.75rem; color: var(--text-muted);">Peaks observed at 08:00 (Morning Market), 13:00 (Lunch), and 19:30 (Evening Bazaar)</p>
+              <h3 style="font-size: 1.1rem; font-weight: 800;">Generated Hourly Series</h3>
+              <p style="font-size: 0.75rem; color: var(--text-muted);" id="hourlyChartStatus" role="status">Loading prototype series…</p>
             </div>
-            <span class="gov-stat-pill" style="color: #38bdf8;">Peak: 5.4 T/hr</span>
+            <span class="gov-stat-pill">Simulated data</span>
           </div>
           <div class="chart-canvas-wrap">
-            <canvas id="chartHourlyCurve"></canvas>
+            <canvas id="chartHourlyCurve" role="img" aria-label="Generated prototype hourly series; not measured waste tonnage"></canvas>
           </div>
         </div>
 
@@ -398,73 +395,30 @@
         <div class="glass-panel chart-card">
           <div class="chart-header">
             <div>
-              <h3 style="font-size: 1.1rem; font-weight: 800;">Waste Segregation Index (TMP)</h3>
-              <p style="font-size: 0.75rem; color: var(--text-muted);">Organic Bio-Waste vs Dry Recyclables vs Hazardous</p>
+              <h3 style="font-size: 1.1rem; font-weight: 800;">Waste Composition</h3>
+              <p style="font-size: 0.75rem; color: var(--text-muted);">No verified waste-composition data is provided by the API.</p>
             </div>
           </div>
-          <div class="chart-canvas-wrap" style="display: flex; align-items: center; justify-content: center;">
-            <canvas id="chartSegregationPie"></canvas>
+          <div class="chart-canvas-wrap chart-empty-state">
+            <p role="status">Composition chart unavailable until a measured data source is connected.</p>
           </div>
         </div>
       </div>
 
       <!-- Zone-by-Zone Performance Table -->
       <div class="glass-panel" style="padding: 1.5rem;">
-        <h3 style="font-size: 1.1rem; font-weight: 800; margin-bottom: 1rem;">Tumakuru Zonal Sanitation Performance Scorecard</h3>
+        <h3 style="font-size: 1.1rem; font-weight: 800; margin-bottom: 1rem;">Zone Summary</h3>
         <div class="qa-table-wrap">
           <table class="qa-table">
             <thead>
               <tr>
                 <th>Zone Name</th>
-                <th>Zonal Officer</th>
-                <th>Wards Covered</th>
-                <th>Smart Hubs</th>
-                <th>Avg Fill Level</th>
-                <th>Daily Tonnage</th>
-                <th>SWM Compliance</th>
-                <th>Action</th>
+                <th>Current availability</th>
               </tr>
             </thead>
             <tbody>
               <tr>
-                <td style="font-weight: 700; color: #60a5fa;">Central & Mandipet Market Zone</td>
-                <td>Dr. Manjunatha Swamy, KAS</td>
-                <td>Ward 08, 12, 15</td>
-                <td>3 Hubs (6 Bins)</td>
-                <td><strong style="color: #ef4444;">86.0% (CRITICAL)</strong></td>
-                <td>28.4 Tons</td>
-                <td><span class="status-tag pass">98.5% (Grade A+)</span></td>
-                <td><button class="btn btn-primary" onclick="dispatchZonalFleet('ZONE_CENTRAL')" style="padding: 0.35rem 0.75rem; font-size: 0.75rem;">Deploy Extra EV Truck</button></td>
-              </tr>
-              <tr>
-                <td style="font-weight: 700; color: #10b981;">Sri Siddaganga Mutt Pilgrim Zone</td>
-                <td>Sri C. N. Shivakumar</td>
-                <td>Ward 32, 35</td>
-                <td>1 Hub (2 Bins)</td>
-                <td><strong style="color: #f59e0b;">75.0% (WARNING)</strong></td>
-                <td>16.2 Tons</td>
-                <td><span class="status-tag pass">99.4% (Grade A+)</span></td>
-                <td><button class="btn btn-primary" onclick="dispatchZonalFleet('ZONE_PILGRIM_SOUTH')" style="padding: 0.35rem 0.75rem; font-size: 0.75rem;">Pilgrim Route Clear</button></td>
-              </tr>
-              <tr>
-                <td style="font-weight: 700; color: #38bdf8;">North SIT & Industrial Belt</td>
-                <td>Smt. Shailaja R. Reddy</td>
-                <td>Ward 24, 28</td>
-                <td>2 Hubs (4 Bins)</td>
-                <td><strong style="color: #10b981;">44.8% (NORMAL)</strong></td>
-                <td>11.5 Tons</td>
-                <td><span class="status-tag pass">96.8% (Grade A)</span></td>
-                <td><button class="btn btn-outline" style="padding: 0.35rem 0.75rem; font-size: 0.75rem;">Scheduled Route</button></td>
-              </tr>
-              <tr>
-                <td style="font-weight: 700; color: #fbbf24;">West Railway & Amanikere Zone</td>
-                <td>Sri G. Govindaraju</td>
-                <td>Ward 04, 19, 22</td>
-                <td>2 Hubs (4 Bins)</td>
-                <td><strong style="color: #f59e0b;">67.5% (WARNING)</strong></td>
-                <td>6.3 Tons</td>
-                <td><span class="status-tag pass">95.0% (Grade A)</span></td>
-                <td><button class="btn btn-primary" onclick="dispatchZonalFleet('ZONE_WEST_TRANSIT')" style="padding: 0.35rem 0.75rem; font-size: 0.75rem;">Station Fast Dispatch</button></td>
+                <td colspan="2" class="empty-state-cell">Zone-level performance data is not available from the current API.</td>
               </tr>
             </tbody>
           </table>
@@ -474,7 +428,7 @@
     </main>
 
     <!-- TAB 3: DUAL-BIN HARDWARE & IOT TELEMETRY -->
-    <main class="city-content" id="tab-hardware" style="display: none;">
+    <main class="city-content" id="tab-hardware" role="tabpanel" aria-labelledby="nav-tab-hardware" tabindex="0" style="display: none;">
       
       <div class="section-action-bar">
         <div class="site-picker">
@@ -498,6 +452,8 @@
         </div>
       </div>
 
+      <p class="simulator-feedback" id="simulatorFeedback" role="status" aria-live="polite"></p>
+
       <!-- Hub Metadata Banner -->
       <div class="glass-panel hw-meta-banner">
         <div>
@@ -507,16 +463,16 @@
         </div>
         <div class="hw-meta-metrics">
           <div class="truck-metric-box">
-            <div class="truck-metric-val" id="hwBatteryMv" style="color: #34d399;">4,180 mV</div>
-            <div class="truck-metric-lbl">Solar Battery</div>
+            <div class="truck-metric-val" id="hwBatteryMv">—</div>
+            <div class="truck-metric-lbl">Battery reading</div>
           </div>
           <div class="truck-metric-box">
-            <div class="truck-metric-val" id="hwTempC">27.5 °C</div>
-            <div class="truck-metric-lbl">Ambient Temp</div>
+            <div class="truck-metric-val" id="hwTempC">—</div>
+            <div class="truck-metric-lbl">Temperature</div>
           </div>
           <div class="truck-metric-box">
-            <div class="truck-metric-val" id="hwOdor" style="color: #fbbf24;">Moderate</div>
-            <div class="truck-metric-lbl">Odor Index</div>
+            <div class="truck-metric-val" id="hwOdor">—</div>
+            <div class="truck-metric-lbl">Odor sensor</div>
           </div>
         </div>
       </div>
@@ -528,10 +484,10 @@
         <div class="glass-panel bin-card organic" id="hwCardOrg">
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <div>
-              <span class="bin-tag organic">🌱 SENSOR A &bull; HC-SR04</span>
+              <span class="bin-tag organic">🌱 ORGANIC BIN</span>
               <h3 style="font-size: 1.4rem; font-weight: 800; margin-top: 0.3rem;">Organic Bio-Waste Bin (ಹಸಿ ತ್ಯಾಜ್ಯ)</h3>
             </div>
-            <span class="bin-state-pill normal" id="hwPillOrg">NORMAL</span>
+            <span class="bin-state-pill unknown" id="hwPillOrg">NO DATA</span>
           </div>
 
           <div class="bin-visual-row">
@@ -541,20 +497,20 @@
                 <div class="sensor-dot"></div>
               </div>
               <div class="ultrasonic-wave"></div>
-              <div class="bin-fill-liquid organic" id="hwVisualOrg" style="height: 48%;"></div>
+              <div class="bin-fill-liquid organic" id="hwVisualOrg" style="height: 0%;"></div>
             </div>
 
             <div class="bin-metrics-grid">
               <div class="metric-box">
                 <div class="metric-label">Current Fill</div>
                 <div class="metric-val-large" id="hwTxtFillOrg">
-                  <span>48</span><span class="metric-unit">%</span>
+                  <span>—</span>
                 </div>
               </div>
               <div class="metric-box">
                 <div class="metric-label">Sensor Distance</div>
                 <div class="metric-val-large" id="hwTxtDistOrg">
-                  <span>26.0</span><span class="metric-unit">cm</span>
+                  <span>—</span>
                 </div>
               </div>
               <div class="metric-box">
@@ -571,12 +527,12 @@
           <!-- Interactive Simulator Controls -->
           <div class="sim-controls-strip">
             <div class="sim-slider-wrap">
-              <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700;">INJECT FILL:</span>
-              <input type="range" id="hwSliderOrg" class="sim-slider" min="0" max="100" value="48">
-              <span id="hwSliderValOrg" style="font-family: var(--font-mono); font-size: 0.85rem; font-weight: 800;">48%</span>
+              <label for="hwSliderOrg" class="sim-slider-label">SIMULATE FILL:</label>
+              <input type="range" id="hwSliderOrg" class="sim-slider" min="0" max="100" value="0" aria-label="Simulated organic-bin fill percentage">
+              <span id="hwSliderValOrg" style="font-family: var(--font-mono); font-size: 0.85rem; font-weight: 800;">0%</span>
             </div>
-            <button class="btn btn-outline" id="hwBtnAddOrg">+15%</button>
-            <button class="btn btn-success" id="hwBtnEmptyOrg">Empty</button>
+            <button class="btn btn-outline" id="hwBtnAddOrg" aria-label="Increase simulated organic-bin fill by 15 percent">+15%</button>
+            <button class="btn btn-success" id="hwBtnEmptyOrg">Reset organic bin</button>
           </div>
         </div>
 
@@ -584,10 +540,10 @@
         <div class="glass-panel bin-card dry critical" id="hwCardDry">
           <div style="display: flex; justify-content: space-between; align-items: center;">
             <div>
-              <span class="bin-tag dry">📦 SENSOR B &bull; HC-SR04</span>
+              <span class="bin-tag dry">📦 DRY BIN</span>
               <h3 style="font-size: 1.4rem; font-weight: 800; margin-top: 0.3rem;">Dry Recyclables Bin (ಒಣ ತ್ಯಾಜ್ಯ)</h3>
             </div>
-            <span class="bin-state-pill critical" id="hwPillDry">CRITICAL (&ge;80%)</span>
+            <span class="bin-state-pill unknown" id="hwPillDry">NO DATA</span>
           </div>
 
           <div class="bin-visual-row">
@@ -597,20 +553,20 @@
                 <div class="sensor-dot"></div>
               </div>
               <div class="ultrasonic-wave"></div>
-              <div class="bin-fill-liquid dry critical" id="hwVisualDry" style="height: 88%;"></div>
+              <div class="bin-fill-liquid dry" id="hwVisualDry" style="height: 0%;"></div>
             </div>
 
             <div class="bin-metrics-grid">
               <div class="metric-box">
                 <div class="metric-label">Current Fill</div>
                 <div class="metric-val-large" style="color: #ef4444;" id="hwTxtFillDry">
-                  <span>88</span><span class="metric-unit">%</span>
+                  <span>—</span>
                 </div>
               </div>
               <div class="metric-box">
                 <div class="metric-label">Sensor Distance</div>
                 <div class="metric-val-large" id="hwTxtDistDry">
-                  <span>6.0</span><span class="metric-unit">cm</span>
+                  <span>—</span>
                 </div>
               </div>
               <div class="metric-box">
@@ -627,12 +583,12 @@
           <!-- Interactive Simulator Controls -->
           <div class="sim-controls-strip">
             <div class="sim-slider-wrap">
-              <span style="font-size: 0.75rem; color: var(--text-muted); font-weight: 700;">INJECT FILL:</span>
-              <input type="range" id="hwSliderDry" class="sim-slider" min="0" max="100" value="88">
-              <span id="hwSliderValDry" style="font-family: var(--font-mono); font-size: 0.85rem; font-weight: 800;">88%</span>
+              <label for="hwSliderDry" class="sim-slider-label">SIMULATE FILL:</label>
+              <input type="range" id="hwSliderDry" class="sim-slider" min="0" max="100" value="0" aria-label="Simulated dry-bin fill percentage">
+              <span id="hwSliderValDry" style="font-family: var(--font-mono); font-size: 0.85rem; font-weight: 800;">0%</span>
             </div>
-            <button class="btn btn-outline" id="hwBtnAddDry">+15%</button>
-            <button class="btn btn-success" id="hwBtnEmptyDry">Empty</button>
+            <button class="btn btn-outline" id="hwBtnAddDry" aria-label="Increase simulated dry-bin fill by 15 percent">+15%</button>
+            <button class="btn btn-success" id="hwBtnEmptyDry">Reset dry bin</button>
           </div>
         </div>
 
@@ -641,13 +597,13 @@
     </main>
 
     <!-- TAB 4: SANITATION FLEET & TRUCK DISPATCH -->
-    <main class="city-content" id="tab-fleet" style="display: none;">
+    <main class="city-content" id="tab-fleet" role="tabpanel" aria-labelledby="nav-tab-fleet" tabindex="0" style="display: none;">
       
       <div class="section-action-bar">
         <div>
-          <h2 style="font-size: 1.4rem; font-weight: 800;">Tumakuru Municipal EV Fleet Command (KA-06 Series)</h2>
+          <h2 style="font-size: 1.4rem; font-weight: 800;">Prototype Fleet View</h2>
           <p style="color: var(--text-secondary); font-size: 0.85rem;">
-            Live GPS tracking, compactor capacity fill meters, driver communications, and dispatch orders.
+            Prototype fleet values only; GPS position, physical vehicle status, and driver communications are not verified.
           </p>
         </div>
       </div>
@@ -659,13 +615,13 @@
     </main>
 
     <!-- TAB 5: 10-POINT QA ACCEPTANCE MATRIX -->
-    <main class="city-content" id="tab-qa-matrix" style="display: none;">
+    <main class="city-content" id="tab-qa-matrix" role="tabpanel" aria-labelledby="nav-tab-qa-matrix" tabindex="0" style="display: none;">
       
       <div class="glass-panel qa-hero-banner">
         <div>
           <h2 style="font-size: 1.5rem; font-weight: 800; margin-bottom: 0.4rem;">Tumakuru SWMS Phase 1 Prototype — QA Acceptance Matrix</h2>
           <p style="color: var(--text-secondary); font-size: 0.88rem;">
-            Executes all 10 acceptance criteria defined in <code>SWMS_P1_documentation.md</code> Section 6 for Municipal Commission sign-off.
+            Runs the project's local prototype checks. Results are not municipal acceptance or hardware certification.
           </p>
         </div>
         <button class="btn btn-primary" id="btnRunAllQATests" style="font-size: 1rem; padding: 0.8rem 1.6rem;">
@@ -682,7 +638,7 @@
                 <th>Test Specification</th>
                 <th>Validation Method</th>
                 <th>Pass Criteria</th>
-                <th>Live Measured Result</th>
+                <th>Test Result</th>
                 <th>Status</th>
               </tr>
             </thead>
@@ -700,12 +656,12 @@
     </main>
 
     <!-- TAB 6: CITY AUDIT LOGS (CSV) -->
-    <main class="city-content" id="tab-audit-logs" style="display: none;">
+    <main class="city-content" id="tab-audit-logs" role="tabpanel" aria-labelledby="nav-tab-audit-logs" tabindex="0" style="display: none;">
       
       <div class="glass-panel audit-header-banner">
         <div>
-          <h2 style="font-size: 1.4rem; font-weight: 800;">Tumakuru Municipal Alert & Dispatch Audit Log Explorer</h2>
-          <p style="color: var(--text-secondary); font-size: 0.85rem;">Persisted audit trail from <code>alert_engine/alert_log.csv</code></p>
+          <h2 style="font-size: 1.4rem; font-weight: 800;">Prototype Alert Log</h2>
+          <p style="color: var(--text-secondary); font-size: 0.85rem;">Entries from the local alert log; not an official municipal record.</p>
         </div>
         <div class="audit-btn-group">
           <button class="btn btn-outline" id="btnRefreshCSV"><span>🔄</span> Refresh Log</button>
@@ -714,19 +670,21 @@
       </div>
 
       <div class="glass-panel" style="padding: 1.5rem;">
+        <p id="csvStatus" role="status" aria-live="polite"></p>
         <div class="qa-table-wrap">
           <table class="qa-table">
+            <caption class="sr-only">Prototype alert log entries</caption>
             <thead>
               <tr>
                 <th>Timestamp (ISO)</th>
                 <th>Site ID</th>
                 <th>Bin Type</th>
                 <th>Fill Level</th>
-                <th>Action Taken</th>
+                <th>Recorded action</th>
               </tr>
             </thead>
-            <tbody id="csvTableBody">
-              <!-- Dynamically populated from CSV endpoint -->
+            <tbody id="csvTableBody" aria-live="polite">
+              <tr><td colspan="5" class="empty-state-cell">Log entries load when this tab is opened.</td></tr>
             </tbody>
           </table>
         </div>
